@@ -1,4 +1,4 @@
-"""Idempotent Jordanian seed script populating governorates, areas, sectors, providers, schedules, and bookings."""
+﻿"""Idempotent Jordanian seed script populating governorates, areas, sectors, providers, schedules, and bookings."""
 
 from datetime import date, datetime, time, timedelta
 
@@ -341,7 +341,7 @@ async def seed_database(session: AsyncSession) -> None:
         user_map[acc["role_key"]] = u
 
     extra_owners_spec = [
-        ("owner_dental", "د. رامي النسور", "0794445566", "dental@mawaidi.jo"),
+        ("owner_dental", "د. شيماء محمد", "0794445566", "dental@mawaidi.jo"),
         ("owner_rehab", "أ. هبة الصمادي", "0796667788", "rehab@mawaidi.jo"),
         ("owner_lab_zarqa", "د. إياد الشوابكة", "0787778899", "zarqalab@mawaidi.jo"),
         ("owner_salon_basha", "وسام حداد", "0778889900", "basha@mawaidi.jo"),
@@ -454,8 +454,8 @@ async def seed_database(session: AsyncSession) -> None:
             "cat": "medical-clinics",
             "gov": "amman",
             "area": "abdoun",
-            "name_ar": "مركز الابتسامة لطب وتقويم الأسنان - عبدون",
-            "name_en": "Al-Ibtisama Dental & Orthodontics - Abdoun",
+            "name_ar": "عيادة د. شيماء محمد - عبدون",
+            "name_en": "Dr. Shaimaa Mohammad Clinic - Abdoun",
             "slug": "al-ibtisama-dental-abdoun",
             "bio_ar": "عيادة أسنان متخصصة بتجميل الابتسامة، زراعة الأسنان، وتقويم الأسنان الرقمي ثلاثي الأبعاد.",
             "address": "دوار عبدون، شارع الأميرة بسمة، مبنى 42",
@@ -474,7 +474,7 @@ async def seed_database(session: AsyncSession) -> None:
             "break": (time(14, 0), time(14, 30), "استراحة تعقيم وغداء"),
             "extra_day": None,
             "resources": [
-                ("د. رامي النسور", "Dr. Rami Al-Nsour", "أخصائي تقويم وتجميل الأسنان", "تقويم الأسنان", 1),
+                ("د. شيماء محمد", "Dr. Shaimaa Mohammad", "أخصائي تقويم وتجميل الأسنان", "تقويم الأسنان", 1),
                 ("د. ريم الحديدي", "Dr. Reem Al-Hadidi", "طبيبة أسنان وتنظيف لثة", "علاج الجذور واللثة", 1),
             ],
             "services": [
@@ -1140,3 +1140,4 @@ async def seed_database(session: AsyncSession) -> None:
     )
 
     await session.commit()
+
