@@ -1,0 +1,1112 @@
+﻿<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>مواعيدي الأردن | لوحة تحكم المدير العام</title>
+  <style>
+    :root {
+      --bg-page: #f4f8fc;
+      --bg-card: #ffffff;
+      --primary: #0f6cbd;
+      --primary-dark: #094c88;
+      --primary-soft: #e8f2fc;
+      --text-main: #0f2942;
+      --text-muted: #5b738b;
+      --border: #dce8f5;
+      --success-bg: #e7f6ed;
+      --success-fg: #136f3a;
+      --danger-bg: #fdecec;
+      --danger-fg: #b42318;
+      --warn-bg: #fff6e5;
+      --warn-fg: #9a5b00;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", Tahoma, Arial, sans-serif;
+      background: var(--bg-page);
+      color: var(--text-main);
+    }
+
+    .login-wrap {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+
+    .login-card {
+      width: 100%;
+      max-width: 410px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px;
+      box-shadow: 0 12px 32px rgba(15, 108, 189, 0.08);
+    }
+
+    .brand-badge {
+      display: inline-block;
+      background: var(--primary-soft);
+      color: var(--primary);
+      font-weight: 700;
+      font-size: 13px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      margin-bottom: 10px;
+    }
+
+    h1, h2, h3, p { margin: 0; }
+    .subtitle { color: var(--text-muted); font-size: 14px; margin-top: 6px; margin-bottom: 20px; }
+
+    .form-group { margin-bottom: 14px; }
+    label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+    input, select {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-size: 14px;
+      font-family: inherit;
+      background: #fff;
+      color: var(--text-main);
+    }
+    input:focus, select:focus { outline: 2px solid rgba(15, 108, 189, 0.25); border-color: var(--primary); }
+    select:disabled {
+      background: #eef3f8;
+      color: var(--text-muted);
+      cursor: not-allowed;
+    }
+
+    .btn {
+      border: none;
+      border-radius: 10px;
+      padding: 10px 16px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: 0.15s ease;
+      font-family: inherit;
+    }
+.btn-primary { background: var(--primary); color: #fff; width: 100%; }
+    .btn-primary:hover { background: var(--primary-dark); }
+    .btn-sm { padding: 6px 11px; font-size: 12px; border-radius: 8px; }
+    .btn-soft { background: var(--primary-soft); color: var(--primary-dark); }
+    .btn-danger { background: var(--danger-bg); color: var(--danger-fg); }
+    .btn-success { background: var(--success-bg); color: var(--success-fg); }
+
+    .error-msg {
+      margin-top: 10px;
+      color: var(--danger-fg);
+      background: var(--danger-bg);
+      padding: 9px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      display: none;
+    }
+
+    .app-shell { display: none; min-height: 100vh; }
+    .sidebar {
+      width: 250px;
+      background: var(--bg-card);
+      border-left: 1px solid var(--border);
+      padding: 20px 14px;
+      position: fixed;
+      top: 0;
+      bottom: 0;
+      right: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .nav-list { margin-top: 22px; display: flex; flex-direction: column; gap: 6px; }
+    .nav-btn {
+      width: 100%;
+      text-align: right;
+      background: transparent;
+      border: none;
+      padding: 11px 14px;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text-muted);
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .nav-btn.active, .nav-btn:hover {
+      background: var(--primary-soft);
+      color: var(--primary-dark);
+    }
+
+    .main-content { margin-right: 250px; padding: 24px; }
+
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 22px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      padding: 14px 20px;
+      border-radius: 14px;
+    }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 16px;
+      margin-bottom: 22px;
+    }
+
+    .stat-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+    }
+    .stat-label { color: var(--text-muted); font-size: 13px; }
+    .stat-val { font-size: 28px; font-weight: 700; color: var(--primary-dark); margin-top: 8px; }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+      margin-bottom: 20px;
+    }
+
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+
+    .toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .toolbar input, .toolbar select { width: auto; min-width: 190px; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th, td { padding: 11px 10px; border-bottom: 1px solid var(--border); text-align: right; }
+    th { color: var(--text-muted); font-weight: 700; background: #fafcff; }
+    tr.high-risk { background: #fff9f9; }
+
+    .pill {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+.pill-ok { background: var(--success-bg); color: var(--success-fg); }
+    .pill-bad { background: var(--danger-bg); color: var(--danger-fg); }
+    .pill-warn { background: var(--warn-bg); color: var(--warn-fg); }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 41, 66, 0.45);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 50;
+    }
+    .modal-card {
+      width: 100%;
+      max-width: 540px;
+      background: #fff;
+      border-radius: 16px;
+      padding: 22px;
+      border: 1px solid var(--border);
+      max-height: 90vh;
+      overflow-y: auto;
+    }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .creds-box {
+      background: var(--primary-soft);
+      border: 1px dashed var(--primary);
+      padding: 12px;
+      border-radius: 10px;
+      margin-top: 12px;
+      display: none;
+    }
+    .section { display: none; }
+    .section.active { display: block; }
+  </style>
+</head>
+<body>
+
+  <div class="login-wrap" id="loginView">
+    <div class="login-card">
+      <div class="brand-badge">مواعيدي الأردن • الإدارة العليا</div>
+      <h2>تسجيل دخول المدير العام</h2>
+      <p class="subtitle">إدارة المنشآت، المرضى، المواعيد، وسجلات الربط</p>
+      <form id="loginForm">
+        <div class="form-group">
+          <label>اسم المستخدم</label>
+          <input type="text" id="usernameInput" value="admin" required />
+        </div>
+        <div class="form-group">
+          <label>كلمة المرور</label>
+          <input type="password" id="passwordInput" value="Mawaidi@SuperAdmin2026" required />
+        </div>
+        <button type="submit" class="btn btn-primary">دخول إلى اللوحة</button>
+        <div class="error-msg" id="loginError"></div>
+      </form>
+    </div>
+  </div>
+
+  <div class="app-shell" id="appShell">
+    <aside class="sidebar">
+      <div>
+        <div class="brand-badge">مواعيدي الأردن</div>
+        <h3>لوحة المدير العام</h3>
+        <div class="nav-list">
+          <button class="nav-btn active" data-sec="overview">نظرة عامة</button>
+          <button class="nav-btn" data-sec="clinics">إدارة العيادات والمنشآت</button>
+          <button class="nav-btn" data-sec="doctors">إدارة الأطباء وجداول الدوام</button>
+          <button class="nav-btn" data-sec="patients">إدارة المرضى</button>
+          <button class="nav-btn" data-sec="appointments">جميع المواعيد</button>
+          <button class="nav-btn" data-sec="webhooks">سجل الـ Webhooks</button>
+        </div>
+      </div>
+      <button class="btn btn-danger" id="logoutBtn">تسجيل الخروج</button>
+    </aside>
+
+    <main class="main-content">
+      <div class="topbar">
+        <div>
+          <h3 id="pageTitle">نظرة عامة</h3>
+          <small style="color:var(--text-muted)">البيئة المحلية: http://localhost:5190</small>
+        </div>
+        <button class="btn btn-soft btn-sm" id="refreshAllBtn">تحديث البيانات</button>
+      </div>
+<section class="section active" id="sec-overview">
+        <div class="stats-grid">
+          <div class="stat-card"><div class="stat-label">إجمالي العيادات</div><div class="stat-val" id="stTotalClinics">0</div></div>
+          <div class="stat-card"><div class="stat-label">العيادات النشطة</div><div class="stat-val" id="stActiveClinics">0</div></div>
+          <div class="stat-card"><div class="stat-label">إجمالي المواعيد</div><div class="stat-val" id="stTotalAppts">0</div></div>
+          <div class="stat-card"><div class="stat-label">Webhooks فاشلة</div><div class="stat-val" id="stFailedWh">0</div></div>
+        </div>
+        <div class="card">
+          <div class="card-header"><h3>آخر الحجوزات الفورية</h3></div>
+          <table>
+            <thead>
+              <tr>
+                <th>المرجع</th>
+                <th>المريض</th>
+                <th>الهاتف</th>
+                <th>العيادة</th>
+                <th>التاريخ والوقت</th>
+                <th>الحالة</th>
+              </tr>
+            </thead>
+            <tbody id="recentApptsBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="section" id="sec-clinics">
+        <div class="card">
+          <div class="card-header">
+            <h3>العيادات والمنشآت الطبية</h3>
+            <button class="btn btn-primary btn-sm" style="width:auto" id="openCreateClinicBtn">+ إضافة عيادة جديدة</button>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>الرمز</th>
+                <th>اسم العيادة</th>
+                <th>المنطقة</th>
+                <th>السعة/ساعة</th>
+                <th>القبول</th>
+                <th>الحالة</th>
+                <th>إجراءات</th>
+              </tr>
+            </thead>
+            <tbody id="clinicsBody"></tbody>
+          </table>
+        </div>
+      </section>
+      <section class="section" id="sec-doctors">
+        <div class="card">
+          <h3>إضافة طبيب جديد إلى عيادة</h3>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;">
+            <div>
+              <label>العيادة</label>
+              <select id="docClinicSelect" onchange="loadDoctorsForAdminClinic()"></select>
+            </div>
+            <div>
+              <label>رقم التخصص (SpecialtyId)</label>
+              <input id="docSpecialtyId" type="number" value="1" min="1" />
+            </div>
+            <div>
+              <label>اسم الطبيب الكامل (عربي)</label>
+              <input id="docFullNameAr" type="text" placeholder="مثال: د. شيماء عنانزة" />
+            </div>
+            <div>
+              <label>اللقب / الدرجة العلمية</label>
+              <input id="docTitleAr" type="text" placeholder="مثال: أخصائي باطنية" />
+            </div>
+            <div>
+              <label>رسوم الكشفية (د.أ)</label>
+              <input id="docFeeJod" type="number" step="0.5" value="25" />
+            </div>
+            <div>
+              <label>مدة الجلسة (دقيقة)</label>
+              <input id="docSlotMinutes" type="number" value="20" min="10" />
+            </div>
+            <div>
+              <label>مفتاح الإدارة (X-Admin-Key)</label>
+              <input id="adminApiKeyInput" type="text" value="mawaidi_admin_secret_2026" />
+            </div>
+          </div>
+          <button class="btn-primary" onclick="createDoctorAdmin()">إضافة الطبيب</button>
+          <span id="docActionMsg" style="margin-right:10px;font-weight:600;"></span>
+        </div>
+
+        <div class="card">
+          <h3>أطباء العيادة المختارة</h3>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>الاسم</th>
+                  <th>اللقب / التخصص</th>
+                  <th>الكشفية</th>
+                  <th>مدة الجلسة</th>
+                  <th>اختيار سريع</th>
+                </tr>
+              </thead>
+              <tbody id="adminDoctorsBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;">
+          <div class="card">
+            <h3>ضبط جدول دوام الطبيب</h3>
+            <label>رقم الطبيب (Doctor ID)</label>
+            <input id="schedDoctorId" type="number" min="1" placeholder="مثال: 1" />
+            <label>اليوم</label>
+            <select id="schedDayOfWeek">
+              <option value="0">الأحد (Sunday)</option>
+              <option value="1">الاثنين (Monday)</option>
+              <option value="2">الثلاثاء (Tuesday)</option>
+              <option value="3">الأربعاء (Wednesday)</option>
+              <option value="4">الخميس (Thursday)</option>
+              <option value="5">الجمعة (Friday)</option>
+              <option value="6">السبت (Saturday)</option>
+            </select>
+            <label>ساعة البداية</label>
+            <input id="schedStart" type="time" value="09:00" />
+            <label>ساعة النهاية</label>
+            <input id="schedEnd" type="time" value="17:00" />
+            <label><input id="schedIsWorking" type="checkbox" checked /> يوم عمل فعال</label>
+            <div style="margin-top:10px;">
+              <button class="btn-primary" onclick="saveDoctorScheduleAdmin()">حفظ جدول الدوام</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>إضافة إجازة / فترة توقف للطبيب</h3>
+            <label>رقم الطبيب (Doctor ID)</label>
+            <input id="offDoctorId" type="number" min="1" placeholder="مثال: 1" />
+            <label>التاريخ</label>
+            <input id="offDate" type="date" />
+            <label>السبب (عربي)</label>
+            <input id="offReason" type="text" placeholder="مثال: إجازة سنوية أو مؤتمر" />
+            <button class="btn-primary" onclick="addDoctorTimeOffAdmin()">إضافة الإجازة</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="sec-patients">
+        <div class="card">
+          <div class="card-header">
+            <h3>إدارة المرضى وحالات عدم الحضور</h3>
+            <div class="toolbar">
+              <input type="text" id="patientSearchInput" placeholder="بحث بالاسم أو 07X..." />
+              <button class="btn btn-soft btn-sm" id="searchPatientsBtn">بحث</button>
+            </div>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>رقم الهاتف</th>
+                <th>الاسم</th>
+                <th>الحجوزات</th>
+                <th>مكتملة</th>
+                <th>No-Show</th>
+                <th>الحالة</th>
+                <th>إجراء</th>
+              </tr>
+            </thead>
+            <tbody id="patientsBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="section" id="sec-appointments">
+        <div class="card">
+          <div class="card-header">
+            <h3>مراقبة جميع المواعيد</h3>
+            <div class="toolbar">
+              <input type="text" id="apptSearchInput" placeholder="مرجع، اسم، أو هاتف..." />
+              <select id="apptStatusFilter">
+                <option value="">كل الحالات</option>
+                <option value="0">بانتظار التأكيد</option>
+                <option value="1">مؤكد</option>
+                <option value="3">مكتمل</option>
+                <option value="4">ملغي من المريض</option>
+                <option value="5">ملغي من العيادة</option>
+                <option value="6">لم يحضر (NoShow)</option>
+              </select>
+              <button class="btn btn-soft btn-sm" id="filterApptsBtn">تصفية</button>
+            </div>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>المرجع</th>
+                <th>العيادة / الطبيب</th>
+                <th>المريض</th>
+                <th>الموعد</th>
+                <th>الحالة</th>
+                <th>تدخل إداري</th>
+              </tr>
+            </thead>
+            <tbody id="appointmentsBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="section" id="sec-webhooks">
+        <div class="card">
+          <div class="card-header">
+            <h3>سجل إشعارات الـ Webhooks</h3>
+            <div class="toolbar">
+              <label style="margin:0;display:flex;align-items:center;gap:6px">
+                <input type="checkbox" id="failedOnlyChk" style="width:auto" /> الفاشلة فقط
+              </label>
+              <button class="btn btn-soft btn-sm" id="reloadWebhooksBtn">تحديث</button>
+            </div>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>العيادة</th>
+                <th>المرجع</th>
+                <th>الحدث</th>
+                <th>HTTP</th>
+                <th>النتيجة</th>
+                <th>إجراء</th>
+              </tr>
+            </thead>
+            <tbody id="webhooksBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+<div class="modal-backdrop" id="clinicModal">
+    <div class="modal-card">
+      <div class="card-header">
+        <h3 id="clinicModalTitle">إضافة عيادة جديدة</h3>
+        <button class="btn btn-soft btn-sm" id="closeClinicModalBtn">إغلاق</button>
+      </div>
+      <form id="clinicForm">
+        <input type="hidden" id="editClinicId" />
+        <div class="grid-2">
+          <div class="form-group">
+            <label>اسم العيادة (عربي)</label>
+            <input type="text" id="clNameAr" required />
+          </div>
+          <div class="form-group">
+            <label>اسم العيادة (إنجليزي)</label>
+            <input type="text" id="clNameEn" />
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="form-group">
+            <label>المحافظة</label>
+            <select id="clGovernorate" required></select>
+          </div>
+          <div class="form-group">
+            <label>المنطقة</label>
+            <select id="clCityAreaId" required disabled>
+              <option value="">اختر المحافظة أولاً</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="form-group">
+            <label>رقم الهاتف</label>
+            <input type="text" id="clPhone" placeholder="079..." required />
+          </div>
+          <div class="form-group">
+            <label>العنوان التفصيلي</label>
+            <input type="text" id="clAddressAr" required />
+          </div>
+        </div>
+        <div class="form-group">
+          <label>رابط خرائط جوجل (اختياري)</label>
+          <input type="text" id="clMapsUrl" />
+        </div>
+        <div class="grid-2">
+          <div class="form-group">
+            <label>الحد الأقصى في الساعة</label>
+            <input type="number" id="clMaxHour" value="4" min="1" max="12" />
+          </div>
+          <div class="form-group">
+            <label>آلية قبول الحجوزات</label>
+            <select id="clAutoApprove">
+              <option value="false">قبول يدوي (Pending)</option>
+              <option value="true">قبول تلقائي فوري</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="createCredsSection">
+          <div class="grid-2">
+            <div class="form-group">
+              <label>رمز الدخول (ClinicCode)</label>
+              <input type="text" id="clCode" placeholder="CLN-1001" />
+            </div>
+            <div class="form-group">
+              <label>كلمة المرور الأولية</label>
+              <input type="text" id="clPassword" />
+            </div>
+          </div>
+          <button type="button" class="btn btn-soft btn-sm" id="genCredsBtn">توليد تلقائي لـ ClinicCode وكلمة المرور</button>
+        </div>
+
+        <div style="margin-top:16px">
+          <button type="submit" class="btn btn-primary">حفظ بيانات العيادة</button>
+        </div>
+      </form>
+
+      <div class="creds-box" id="generatedCredsBox">
+        <strong>بيانات دخول العيادة:</strong>
+        <div id="credsText" style="margin:6px 0;font-family:monospace"></div>
+        <button type="button" class="btn btn-success btn-sm" id="copyCredsBtn">نسخ بيانات الدخول</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const API_BASE = "http://localhost:5190/api/v1";
+    let token = localStorage.getItem("mawaidi_admin_token") || "";
+    let locationsCache = [];
+
+    function authHeaders() {
+      return {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${token}`
+      };
+    }
+
+    async function apiFetch(path, opts = {}) {
+      const res = await fetch(`${API_BASE}${path}`, {
+        ...opts,
+        headers: { ...authHeaders(), ...(opts.headers || {}) }
+      });
+      if (res.status === 401 || res.status === 403) {
+        logout();
+        throw new Error("انتهت صلاحية الجلسة");
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "حدث خطأ في الطلب");
+      return data;
+    }
+function logout() {
+      token = "";
+      localStorage.removeItem("mawaidi_admin_token");
+      document.getElementById("appShell").style.display = "none";
+      document.getElementById("loginView").style.display = "flex";
+    }
+
+    document.getElementById("loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById("loginError");
+      errEl.style.display = "none";
+      try {
+        const res = await fetch(`${API_BASE}/auth/admin-login`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            username: document.getElementById("usernameInput").value.trim(),
+            password: document.getElementById("passwordInput").value
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.message || "فشل تسجيل الدخول");
+        token = data.token;
+        localStorage.setItem("mawaidi_admin_token", token);
+        showApp();
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.style.display = "block";
+      }
+    });
+
+    document.getElementById("logoutBtn").addEventListener("click", logout);
+
+    document.querySelectorAll(".nav-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".nav-btn").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        const sec = btn.dataset.sec;
+        document.querySelectorAll(".section").forEach(s => s.classList.remove("active"));
+        document.getElementById(`sec-${sec}`).classList.add("active");
+        document.getElementById("pageTitle").textContent = btn.textContent.trim();
+        loadSection(sec);
+      });
+    });
+
+    function resetAreaSelectLocked() {
+      const areaSel = document.getElementById("clCityAreaId");
+      areaSel.innerHTML = `<option value="">اختر المحافظة أولاً</option>`;
+      areaSel.value = "";
+      areaSel.disabled = true;
+    }
+
+    function populateGovernorates(requireSelection = true, selectedGov = null, selectedAreaId = null) {
+      const govSel = document.getElementById("clGovernorate");
+      const uniqueGovs = [...new Set(locationsCache.map(l => l.governorateAr))];
+
+      if (requireSelection && !selectedGov) {
+        govSel.innerHTML = `<option value="">-- اختر المحافظة --</option>` +
+          uniqueGovs.map(g => `<option value="${g}">${g}</option>`).join("");
+        govSel.value = "";
+        resetAreaSelectLocked();
+        return;
+      }
+
+      govSel.innerHTML = uniqueGovs.map(g => `<option value="${g}">${g}</option>`).join("");
+      const targetGov = selectedGov && uniqueGovs.includes(selectedGov) ? selectedGov : uniqueGovs[0];
+      if (targetGov) {
+        govSel.value = targetGov;
+        populateAreasByGovernorate(targetGov, selectedAreaId);
+      }
+    }
+
+    function populateAreasByGovernorate(gov, selectedAreaId = null) {
+      const areaSel = document.getElementById("clCityAreaId");
+      if (!gov) {
+        resetAreaSelectLocked();
+        return;
+      }
+
+      const filtered = locationsCache.filter(l => l.governorateAr === gov);
+      areaSel.disabled = false;
+      areaSel.innerHTML = `<option value="">-- اختر المنطقة --</option>` +
+        filtered.map(l => `<option value="${l.id}">${l.areaAr}</option>`).join("");
+
+      if (selectedAreaId && filtered.some(l => l.id === Number(selectedAreaId))) {
+        areaSel.value = String(selectedAreaId);
+      } else {
+        areaSel.value = "";
+      }
+    }
+
+    document.getElementById("clGovernorate").addEventListener("change", (e) => {
+      populateAreasByGovernorate(e.target.value);
+    });
+
+    async function showApp() {
+      document.getElementById("loginView").style.display = "none";
+      document.getElementById("appShell").style.display = "block";
+      locationsCache = await fetch(`${API_BASE}/locations`).then(r => r.json());
+      populateGovernorates(true);
+      await loadOverview();
+    }
+
+    async function loadSection(sec) {
+      if (sec === "overview") await loadOverview();
+      if (sec === "clinics") await loadClinics();
+      if (sec === "doctors") await initDoctorsSection();
+      if (sec === "patients") await loadPatients();
+      if (sec === "appointments") await loadAppointments();
+      if (sec === "webhooks") await loadWebhooks();
+    }
+
+    async function loadOverview() {
+      const data = await apiFetch("/admin/overview");
+      document.getElementById("stTotalClinics").textContent = data.totalClinics;
+      document.getElementById("stActiveClinics").textContent = data.activeClinics;
+      document.getElementById("stTotalAppts").textContent = data.totalAppointments;
+      document.getElementById("stFailedWh").textContent = data.failedWebhooks;
+      document.getElementById("recentApptsBody").innerHTML = (data.recentAppointments || []).map(a => `
+        <tr>
+          <td><strong>${a.bookingReference}</strong></td>
+          <td>${a.patientName}</td>
+          <td>${a.patientPhone}</td>
+          <td>${a.clinicNameAr}</td>
+          <td>${a.appointmentDate} (${a.startTime})</td>
+          <td><span class="pill pill-ok">${a.statusLabelAr}</span></td>
+        </tr>
+      `).join("");
+    }
+
+    async function loadClinics() {
+      const list = await apiFetch("/admin/clinics");
+      document.getElementById("clinicsBody").innerHTML = list.map(c => `
+        <tr>
+          <td><strong>${c.clinicCode}</strong></td>
+          <td>${c.nameAr}</td>
+          <td>${c.governorateAr} - ${c.areaAr}</td>
+          <td>${c.maxPatientsPerHour}</td>
+          <td>${c.autoApproveBookings ? "تلقائي" : "يدوي"}</td>
+          <td><span class="pill ${c.isActive ? "pill-ok" : "pill-bad"}">${c.isActive ? "نشط" : "متوقف"}</span></td>
+          <td>
+            <button class="btn btn-soft btn-sm" onclick='openEditClinic(${JSON.stringify(c).replace(/'/g, "&apos;")})'>تعديل</button>
+            <button class="btn btn-sm" style="background:var(--warn-bg);color:var(--warn-fg)" onclick="toggleClinic(${c.id})">${c.isActive ? "إيقاف" : "تفعيل"}</button>
+            <button class="btn btn-soft btn-sm" onclick="resetCreds(${c.id})">إعادة كلمة المرور</button>
+          </td>
+        </tr>
+      `).join("");
+    }
+function generateCredentials() {
+      const code = `CLN-${Math.floor(1001 + Math.random() * 8998)}`;
+      const pass = `Mwd@${Math.floor(100000 + Math.random() * 899999)}`;
+      document.getElementById("clCode").value = code;
+      document.getElementById("clPassword").value = pass;
+    }
+
+    document.getElementById("genCredsBtn").addEventListener("click", generateCredentials);
+
+    document.getElementById("openCreateClinicBtn").addEventListener("click", () => {
+      document.getElementById("clinicModalTitle").textContent = "إضافة عيادة جديدة";
+      document.getElementById("clinicForm").reset();
+      document.getElementById("editClinicId").value = "";
+      populateGovernorates(true);
+      document.getElementById("createCredsSection").style.display = "block";
+      document.getElementById("generatedCredsBox").style.display = "none";
+      generateCredentials();
+      document.getElementById("clinicModal").style.display = "flex";
+    });
+
+    function openEditClinic(c) {
+      document.getElementById("clinicModalTitle").textContent = `تعديل العيادة: ${c.nameAr}`;
+      document.getElementById("editClinicId").value = c.id;
+      document.getElementById("clNameAr").value = c.nameAr;
+      document.getElementById("clNameEn").value = c.nameEn || "";
+      populateGovernorates(false, c.governorateAr, c.cityAreaId);
+      document.getElementById("clPhone").value = c.phone;
+      document.getElementById("clAddressAr").value = c.addressAr;
+      document.getElementById("clMapsUrl").value = c.googleMapsUrl || "";
+      document.getElementById("clMaxHour").value = c.maxPatientsPerHour || 4;
+      document.getElementById("clAutoApprove").value = String(c.autoApproveBookings);
+      document.getElementById("createCredsSection").style.display = "none";
+      document.getElementById("generatedCredsBox").style.display = "none";
+      document.getElementById("clinicModal").style.display = "flex";
+    }
+
+    document.getElementById("closeClinicModalBtn").addEventListener("click", () => {
+      document.getElementById("clinicModal").style.display = "none";
+    });
+
+    document.getElementById("clinicForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const areaVal = document.getElementById("clCityAreaId").value;
+      if (!areaVal) {
+        alert("يرجى اختيار المحافظة ثم المنطقة أولاً");
+        return;
+      }
+
+      const id = document.getElementById("editClinicId").value;
+      const payload = {
+        nameAr: document.getElementById("clNameAr").value.trim(),
+        nameEn: document.getElementById("clNameEn").value.trim(),
+        bioAr: "",
+        cityAreaId: Number(areaVal),
+        addressAr: document.getElementById("clAddressAr").value.trim(),
+        googleMapsUrl: document.getElementById("clMapsUrl").value.trim() || null,
+        phone: document.getElementById("clPhone").value.trim(),
+        maxPatientsPerHour: Number(document.getElementById("clMaxHour").value),
+        autoApproveBookings: document.getElementById("clAutoApprove").value === "true",
+        isActive: true
+      };
+
+      if (!id) {
+        payload.clinicCode = document.getElementById("clCode").value.trim();
+        payload.initialPassword = document.getElementById("clPassword").value;
+        const created = await apiFetch("/admin/clinics", { method: "POST", body: JSON.stringify(payload) });
+        showCredsBox(created.clinicCode, created.initialPassword);
+        await loadClinics();
+      } else {
+        await apiFetch(`/admin/clinics/${id}`, { method: "PUT", body: JSON.stringify(payload) });
+        document.getElementById("clinicModal").style.display = "none";
+        await loadClinics();
+      }
+    });
+
+    function showCredsBox(code, password) {
+      const box = document.getElementById("generatedCredsBox");
+      document.getElementById("credsText").textContent = `ClinicCode: ${code} | Password: ${password}`;
+      box.style.display = "block";
+    }
+
+    document.getElementById("copyCredsBtn").addEventListener("click", () => {
+      const txt = document.getElementById("credsText").textContent;
+      navigator.clipboard.writeText(txt);
+      alert("تم نسخ بيانات الدخول");
+    });
+async function toggleClinic(id) {
+      await apiFetch(`/admin/clinics/${id}/toggle-active`, { method: "PATCH" });
+      await loadClinics();
+    }
+
+    async function resetCreds(id) {
+      const res = await apiFetch(`/admin/clinics/${id}/reset-credentials`, { method: "POST" });
+      document.getElementById("clinicModalTitle").textContent = "كلمة مرور جديدة للعيادة";
+      document.getElementById("clinicForm").style.display = "none";
+      document.getElementById("clinicModal").style.display = "flex";
+      showCredsBox(res.clinicCode, res.newPassword);
+      document.getElementById("closeClinicModalBtn").onclick = () => {
+        document.getElementById("clinicForm").style.display = "block";
+        document.getElementById("clinicModal").style.display = "none";
+      };
+    }
+
+    async function loadPatients() {
+      const q = encodeURIComponent(document.getElementById("patientSearchInput").value.trim());
+      const list = await apiFetch(`/admin/users?search=${q}`);
+      document.getElementById("patientsBody").innerHTML = list.map(p => `
+        <tr class="${p.isHighRisk ? "high-risk" : ""}">
+          <td><strong>${p.patientPhone}</strong></td>
+          <td>${p.patientName}</td>
+          <td>${p.totalAppointments}</td>
+          <td>${p.completedCount}</td>
+          <td><span class="pill ${p.noShowCount >= 2 ? "pill-bad" : "pill-warn"}">${p.noShowCount}</span></td>
+          <td>${p.isBlocked ? '<span class="pill pill-bad">محظور</span>' : (p.isHighRisk ? '<span class="pill pill-warn">مخاطر عالية</span>' : '<span class="pill pill-ok">طبيعي</span>')}</td>
+          <td>
+            ${p.isBlocked
+              ? `<button class="btn btn-success btn-sm" onclick="unblockPatient('${encodeURIComponent(p.patientPhone)}')">فك الحظر</button>`
+              : `<button class="btn btn-danger btn-sm" onclick="blockPatient('${p.patientPhone}')">حظر</button>`}
+          </td>
+        </tr>
+      `).join("");
+    }
+
+    async function blockPatient(phone) {
+      await apiFetch("/admin/users/block", {
+        method: "POST",
+        body: JSON.stringify({ patientPhone: phone, reasonAr: "تجاوز حد عدم الحضور أو مخالفة" })
+      });
+      await loadPatients();
+    }
+
+    async function unblockPatient(encodedPhone) {
+      await apiFetch(`/admin/users/block/${encodedPhone}`, { method: "DELETE" });
+      await loadPatients();
+    }
+
+    async function loadAppointments() {
+      const s = encodeURIComponent(document.getElementById("apptSearchInput").value.trim());
+      const st = document.getElementById("apptStatusFilter").value;
+      const list = await apiFetch(`/admin/appointments?search=${s}&status=${st}`);
+      document.getElementById("appointmentsBody").innerHTML = list.map(a => `
+        <tr>
+          <td><strong>${a.bookingReference}</strong></td>
+          <td>${a.clinicNameAr} — ${a.doctorNameAr}</td>
+          <td>${a.patientName} (${a.patientPhone})</td>
+          <td>${a.appointmentDate} ${a.startTime}</td>
+          <td><span class="pill" style="background:var(--primary-soft);color:var(--primary-dark)">${a.statusLabelAr}</span></td>
+          <td>
+            <select onchange="adminApptStatus(${a.id}, this.value)" style="width:auto;padding:4px 8px;font-size:12px">
+              <option value="">تغيير الحالة...</option>
+              <option value="1">مؤكد</option>
+              <option value="3">مكتمل</option>
+              <option value="5">ملغي من العيادة</option>
+              <option value="6">NoShow</option>
+            </select>
+          </td>
+        </tr>
+      `).join("");
+    }
+
+    async function adminApptStatus(id, val) {
+      if (val === "") return;
+      await apiFetch(`/admin/appointments/${id}/status`, {
+        method: "PATCH",
+        body: JSON.stringify({ newStatus: Number(val), noteAr: "تعديل إداري من المدير العام" })
+      });
+      await loadAppointments();
+    }
+
+    async function loadWebhooks() {
+      const failedOnly = document.getElementById("failedOnlyChk").checked;
+      const list = await apiFetch(`/admin/webhook-logs?failedOnly=${failedOnly}`);
+      document.getElementById("webhooksBody").innerHTML = list.map(l => `
+        <tr>
+          <td>${l.id}</td>
+          <td>${l.clinicNameAr}</td>
+          <td>${l.bookingReference}</td>
+          <td>${l.eventType}</td>
+          <td>${l.responseStatusCode ?? "-"}</td>
+          <td><span class="pill ${l.isSuccess ? "pill-ok" : "pill-bad"}">${l.isSuccess ? "ناجح" : "فاشل"}</span></td>
+          <td><button class="btn btn-soft btn-sm" onclick="retryWebhook(${l.id})">Retry</button></td>
+        </tr>
+      `).join("");
+    }
+async function retryWebhook(id) {
+      await apiFetch(`/admin/webhook-logs/${id}/retry`, { method: "POST" });
+      alert("تمت إعادة جدولة الإشعار");
+      await loadWebhooks();
+    }
+
+    document.getElementById("searchPatientsBtn").addEventListener("click", loadPatients);
+    document.getElementById("filterApptsBtn").addEventListener("click", loadAppointments);
+    document.getElementById("reloadWebhooksBtn").addEventListener("click", loadWebhooks);
+    document.getElementById("refreshAllBtn").addEventListener("click", () => {
+      const active = document.querySelector(".nav-btn.active")?.dataset.sec || "overview";
+      loadSection(active);
+    });
+
+    if (token) {
+      showApp().catch(logout);
+    }
+  
+    function getAdminKey() {
+      const inp = document.getElementById("adminApiKeyInput");
+      return (inp && inp.value.trim()) ? inp.value.trim() : "mawaidi_admin_secret_2026";
+    }
+
+    function setDocMsg(msg, isErr = false) {
+      const el = document.getElementById("docActionMsg");
+      if (!el) return;
+      el.textContent = msg;
+      el.style.color = isErr ? "#b42318" : "#136f3a";
+    }
+
+    async function initDoctorsSection() {
+      const offDateEl = document.getElementById("offDate");
+      if (offDateEl && !offDateEl.value) {
+        offDateEl.value = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+      }
+      const clinics = await apiFetch("/admin/clinics");
+      const sel = document.getElementById("docClinicSelect");
+      if (Array.isArray(clinics) && sel) {
+        const prev = sel.value;
+        sel.innerHTML = clinics.map(c => `<option value="${c.id}">${c.nameAr} (${c.clinicCode})</option>`).join("");
+        if (prev) sel.value = prev;
+      }
+      await loadDoctorsForAdminClinic();
+    }
+
+    async function loadDoctorsForAdminClinic() {
+      const sel = document.getElementById("docClinicSelect");
+      const tbody = document.getElementById("adminDoctorsBody");
+      if (!sel || !sel.value || !tbody) return;
+      const res = await fetch(`http://localhost:5190/api/v1/clinics/${sel.value}/doctors`);
+      if (!res.ok) {
+        tbody.innerHTML = `<tr><td colspan="6">تعذر جلب الأطباء</td></tr>`;
+        return;
+      }
+      const docs = await res.json();
+      if (!Array.isArray(docs) || docs.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6">لا يوجد أطباء مضافون لهذه العيادة بعد</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = docs.map(d => `
+        <tr>
+          <td>${d.id}</td>
+          <td><strong>${d.fullNameAr}</strong></td>
+          <td>${d.titleAr || ""} — ${d.specialtyNameAr || ""}</td>
+          <td>${d.consultationFeeJod} د.أ</td>
+          <td>${d.slotDurationMinutes} دقيقة</td>
+          <td><button class="btn-primary" onclick="selectDoctorForSchedule(${d.id})">ضبط الدوام</button></td>
+        </tr>
+      `).join("");
+    }
+
+    function selectDoctorForSchedule(doctorId) {
+      document.getElementById("schedDoctorId").value = doctorId;
+      document.getElementById("offDoctorId").value = doctorId;
+      setDocMsg(`تم تحديد الطبيب رقم #${doctorId} للجدولة والإجازات`);
+    }
+
+    async function createDoctorAdmin() {
+      const payload = {
+        clinicId: Number(document.getElementById("docClinicSelect").value),
+        specialtyId: Number(document.getElementById("docSpecialtyId").value || 1),
+        fullNameAr: document.getElementById("docFullNameAr").value.trim(),
+        titleAr: document.getElementById("docTitleAr").value.trim(),
+        consultationFeeJod: Number(document.getElementById("docFeeJod").value || 0),
+        slotDurationMinutes: Number(document.getElementById("docSlotMinutes").value || 20),
+        externalClinicDoctorId: null
+      };
+      if (!payload.fullNameAr) return setDocMsg("يرجى إدخال اسم الطبيب", true);
+
+      const res = await fetch("http://localhost:5190/api/v1/admin/doctors", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Admin-Key": getAdminKey() },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return setDocMsg(data.message || "فشل إضافة الطبيب", true);
+      document.getElementById("docFullNameAr").value = "";
+      setDocMsg(`تمت إضافة الطبيب (${data.fullNameAr}) برقم #${data.id}`);
+      selectDoctorForSchedule(data.id);
+      await loadDoctorsForAdminClinic();
+    }
+
+    async function saveDoctorScheduleAdmin() {
+      const doctorId = Number(document.getElementById("schedDoctorId").value);
+      if (!doctorId) return setDocMsg("يرجى إدخال رقم الطبيب", true);
+      let start = document.getElementById("schedStart").value;
+      let end = document.getElementById("schedEnd").value;
+      if (start.length === 5) start += ":00";
+      if (end.length === 5) end += ":00";
+
+      const payload = {
+        dayOfWeek: Number(document.getElementById("schedDayOfWeek").value),
+        startTime: start,
+        endTime: end,
+        breakStart: null,
+        breakEnd: null,
+        isWorkingDay: document.getElementById("schedIsWorking").checked
+      };
+      const res = await fetch(`http://localhost:5190/api/v1/admin/doctors/${doctorId}/schedule`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", "X-Admin-Key": getAdminKey() },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return setDocMsg(data.message || "فشل حفظ جدول الدوام", true);
+      setDocMsg(`تم حفظ جدول الدوام للطبيب #${doctorId}`);
+    }
+
+    async function addDoctorTimeOffAdmin() {
+      const doctorId = Number(document.getElementById("offDoctorId").value);
+      const date = document.getElementById("offDate").value;
+      if (!doctorId || !date) return setDocMsg("يرجى تحديد الطبيب والتاريخ", true);
+
+      const payload = {
+        date,
+        startTime: null,
+        endTime: null,
+        reasonAr: document.getElementById("offReason").value.trim() || null
+      };
+      const res = await fetch(`http://localhost:5190/api/v1/admin/doctors/${doctorId}/time-off`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Admin-Key": getAdminKey() },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return setDocMsg(data.message || "فشل إضافة الإجازة", true);
+      document.getElementById("offReason").value = "";
+      setDocMsg(`تم تسجيل الإجازة للطبيب #${doctorId} بتاريخ ${date}`);
+    }</script>
+</body>
+</html>

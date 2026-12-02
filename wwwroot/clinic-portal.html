@@ -1,0 +1,561 @@
+﻿<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>بوابة العيادة — مواعيدي الأردن</title>
+  <style>
+    :root {
+      --primary: #0f6cbd;
+      --primary-dark: #0a4d8c;
+      --bg: #f4f8fc;
+      --card: #ffffff;
+      --text: #0f2942;
+      --muted: #546e86;
+      --border: #dce8f5;
+      --ok-bg: #e7f6ed;
+      --ok-fg: #136f3a;
+      --warn-bg: #fff6e5;
+      --warn-fg: #9a5b00;
+      --bad-bg: #fdecec;
+      --bad-fg: #b42318;
+    }
+    * { box-sizing: border-box; font-family: "Segoe UI", Tahoma, Arial, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); }
+    header {
+      background: var(--card);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; color: var(--primary); }
+    .container { max-width: 1200px; margin: 24px auto; padding: 0 16px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+      margin-bottom: 18px;
+    }
+    .login-box { max-width: 430px; margin: 48px auto; }
+    h2, h3 { margin: 0 0 14px; }
+    label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; font-weight: 600; }
+    input, select, textarea {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-size: 14px;
+      background: #fbfdff;
+      color: var(--text);
+      margin-bottom: 12px;
+    }
+    button {
+      border: none;
+      border-radius: 10px;
+      padding: 9px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: 0.15s;
+    }
+    .btn-primary { background: var(--primary); color: #fff; }
+    .btn-primary:hover { background: var(--primary-dark); }
+    .btn-ok { background: var(--ok-bg); color: var(--ok-fg); }
+    .btn-warn { background: var(--warn-bg); color: var(--warn-fg); }
+    .btn-bad { background: var(--bad-bg); color: var(--bad-fg); }
+    .btn-ghost { background: #eef4fa; color: var(--text); }
+    .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-bottom: 18px; }
+    .stat { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+    .stat .num { font-size: 26px; font-weight: 700; color: var(--primary); margin-top: 6px; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+    .tab-btn.active { background: var(--primary); color: #fff; }
+    .toolbar { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; margin-bottom: 14px; }
+    .toolbar > div { min-width: 170px; flex: 1; }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th, td { padding: 11px 10px; border-bottom: 1px solid var(--border); text-align: right; vertical-align: middle; }
+    th { background: #f8fbff; color: var(--muted); font-weight: 700; }
+    .badge { padding: 4px 10px; border-radius: 20px; font-size: 12px; font-weight: 700; display: inline-block; }
+    .b-pending { background: var(--warn-bg); color: var(--warn-fg); }
+    .b-ok { background: var(--ok-bg); color: var(--ok-fg); }
+    .b-bad { background: var(--bad-bg); color: var(--bad-fg); }
+    .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    .msg { padding: 10px 14px; border-radius: 10px; margin-bottom: 12px; font-size: 13.5px; display: none; }
+    .msg.err { display: block; background: var(--bad-bg); color: var(--bad-fg); }
+    .msg.ok { display: block; background: var(--ok-bg); color: var(--ok-fg); }
+    .hidden { display: none !important; }
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(15, 41, 66, 0.45);
+      display: none; align-items: center; justify-content: center; padding: 16px; z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal { background: var(--card); border-radius: 14px; padding: 20px; width: 100%; max-width: 440px; }
+    .check-row { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
+    .check-row input { width: auto; margin: 0; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span>بوابة العيادة — مواعيدي الأردن</span>
+    </div>
+    <div id="clinicHeaderInfo" class="hidden" style="display:flex;align-items:center;gap:12px;">
+      <span id="clinicTitleLabel" style="font-weight:700;"></span>
+      <button class="btn-ghost" onclick="logout()">تسجيل خروج</button>
+    </div>
+  </header>
+
+  <div class="container">
+    <div id="loginSection" class="card login-box">
+      <h2>دخول العيادة</h2>
+      <div id="loginMsg" class="msg"></div>
+      <label>رمز العيادة (Clinic Code)</label>
+      <input id="loginCode" type="text" placeholder="مثال: CLN-001" />
+      <label>كلمة المرور</label>
+      <input id="loginPassword" type="password" placeholder="أدخل كلمة المرور" />
+      <button class="btn-primary" style="width:100%;padding:11px;" onclick="loginClinic()">دخول إلى البوابة</button>
+    </div>
+
+    <div id="portalSection" class="hidden">
+      <div id="portalMsg" class="msg"></div>
+
+      <div class="tabs">
+        <button id="tabApptsBtn" class="btn-ghost tab-btn active" onclick="switchTab('appts')">إدارة المواعيد</button>
+        <button id="tabManualBtn" class="btn-ghost tab-btn" onclick="switchTab('manual')">إضافة حجز يدوي</button>
+        <button id="tabSettingsBtn" class="btn-ghost tab-btn" onclick="switchTab('settings')">إعدادات العيادة</button>
+      </div>
+
+      <div class="grid-4">
+        <div class="stat"><div>بانتظار التأكيد</div><div id="statPending" class="num">0</div></div>
+        <div class="stat"><div>مواعيد مؤكدة</div><div id="statConfirmed" class="num">0</div></div>
+        <div class="stat"><div>مكتملة</div><div id="statCompleted" class="num">0</div></div>
+        <div class="stat"><div>ملغاة / مرفوضة</div><div id="statCancelled" class="num">0</div></div>
+      </div>
+
+      <div id="apptsTab" class="card">
+        <h3>جدول مواعيد العيادة</h3>
+        <div class="toolbar">
+          <div>
+            <label>التاريخ (اختياري لعرض الكل)</label>
+            <input id="filterDate" type="date" onchange="loadPortalData()" />
+          </div>
+          <div>
+            <label>حالة الموعد</label>
+            <select id="filterStatus" onchange="renderAppointments()">
+              <option value="all">كل الحالات</option>
+              <option value="0">بانتظار التأكيد</option>
+              <option value="1">مؤكد</option>
+              <option value="8">مقترح موعد بديل</option>
+              <option value="7">مرفوض من العيادة</option>
+              <option value="3">مكتمل</option>
+            </select>
+          </div>
+          <div>
+            <button class="btn-primary" onclick="loadPortalData()">تحديث القائمة</button>
+          </div>
+        </div>
+
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>الرقم المرجعي</th>
+                <th>المريض</th>
+                <th>الهاتف</th>
+                <th>الطبيب</th>
+                <th>التاريخ والوقت</th>
+                <th>النوع</th>
+                <th>الحالة</th>
+                <th>الإجراءات</th>
+              </tr>
+            </thead>
+            <tbody id="appointmentsBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="manualTab" class="card hidden">
+        <h3>إضافة حجز يدوي (هاتفي / حضوري)</h3>
+        <div class="form-grid">
+          <div>
+            <label>الطبيب</label>
+            <select id="manualDoctorId"></select>
+          </div>
+          <div>
+            <label>اسم المريض</label>
+            <input id="manualPatientName" type="text" placeholder="الاسم الكامل" />
+          </div>
+          <div>
+            <label>رقم الهاتف</label>
+            <input id="manualPatientPhone" type="text" placeholder="0790000000" />
+          </div>
+          <div>
+            <label>نوع الزيارة</label>
+            <select id="manualVisitType">
+              <option value="1">كشف جديد</option>
+              <option value="2">مراجعة</option>
+            </select>
+          </div>
+          <div>
+            <label>تاريخ الموعد</label>
+            <input id="manualDate" type="date" />
+          </div>
+          <div>
+            <label>وقت البداية (HH:mm)</label>
+            <input id="manualStartTime" type="time" value="10:00" />
+          </div>
+        </div>
+        <label>ملاحظات</label>
+        <input id="manualNotes" type="text" placeholder="ملاحظات إضافية (اختياري)" />
+        <button class="btn-primary" onclick="createManualAppointment()">تأكيد وإضافة الحجز</button>
+      </div>
+
+      <div id="settingsTab" class="card hidden">
+        <h3>إعدادات العيادة</h3>
+        <div class="check-row">
+          <input id="setAutoApprove" type="checkbox" />
+          <label for="setAutoApprove" style="margin:0;">تأكيد الحجوزات تلقائياً (Auto-Approve)</label>
+        </div>
+        <label>رابط الموقع على Google Maps</label>
+        <input id="setMapsUrl" type="text" placeholder="https://maps.google.com/?q=..." />
+        <label>رابط Webhook للربط الخارجي</label>
+        <input id="setWebhookUrl" type="text" placeholder="https://..." />
+        <button class="btn-primary" onclick="saveSettings()">حفظ الإعدادات</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="rescheduleModal" class="modal-backdrop">
+    <div class="modal">
+      <h3>اقتراح موعد بديل للمريض</h3>
+      <input type="hidden" id="propApptId" />
+      <label>التاريخ المقترح</label>
+      <input id="propDate" type="date" />
+      <label>الوقت المقترح</label>
+      <input id="propTime" type="time" value="11:00" />
+      <label>ملاحظة للعيادة / المريض</label>
+      <input id="propNote" type="text" placeholder="مثال: يتوفر موعد في هذا الوقت" />
+      <div class="actions" style="justify-content:flex-end;">
+        <button class="btn-ghost" onclick="closeRescheduleModal()">إلغاء</button>
+        <button class="btn-primary" onclick="submitProposeReschedule()">إرسال الاقتراح</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const API_ROOT = "http://localhost:5190/api/v1";
+    let allAppointments = [];
+    let currentClinicId = null;
+
+    function getToken() { return sessionStorage.getItem("mwd_clinic_token") || ""; }
+    function setToken(t) { sessionStorage.setItem("mwd_clinic_token", t); }
+
+    function authHeaders() {
+      return {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer " + getToken()
+      };
+    }
+
+    function showMsg(elId, text, isErr = false) {
+      const el = document.getElementById(elId);
+      el.textContent = text;
+      el.className = "msg " + (isErr ? "err" : "ok");
+    }
+
+    function clearMsg(elId) {
+      const el = document.getElementById(elId);
+      el.className = "msg";
+      el.textContent = "";
+    }
+
+    async function loginClinic() {
+      clearMsg("loginMsg");
+      const clinicCode = document.getElementById("loginCode").value.trim();
+      const password = document.getElementById("loginPassword").value;
+      if (!clinicCode || !password) {
+        return showMsg("loginMsg", "يرجى إدخال رمز العيادة وكلمة المرور", true);
+      }
+
+      const res = await fetch(`${API_ROOT}/auth/clinic-login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clinicCode, password })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return showMsg("loginMsg", data.message || "فشل تسجيل الدخول", true);
+      }
+
+      const token = data.token || data.Token || "";
+      setToken(token);
+      currentClinicId = data.clinicId || data.ClinicId;
+      document.getElementById("clinicTitleLabel").textContent =
+        `${data.nameAr || data.NameAr || clinicCode} (${data.clinicCode || clinicCode})`;
+      enterPortal();
+    }
+
+    function logout() {
+      sessionStorage.removeItem("mwd_clinic_token");
+      document.getElementById("portalSection").classList.add("hidden");
+      document.getElementById("clinicHeaderInfo").classList.add("hidden");
+      document.getElementById("loginSection").classList.remove("hidden");
+    }
+
+    function enterPortal() {
+      document.getElementById("loginSection").classList.add("hidden");
+      document.getElementById("portalSection").classList.remove("hidden");
+      document.getElementById("clinicHeaderInfo").classList.remove("hidden");
+      const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+      if (!document.getElementById("manualDate").value) {
+        document.getElementById("manualDate").value = tomorrow;
+      }
+      if (!document.getElementById("propDate").value) {
+        document.getElementById("propDate").value = tomorrow;
+      }
+      loadPortalData();
+      loadDoctorsForManual();
+    }
+
+    function switchTab(name) {
+      ["appts", "manual", "settings"].forEach(t => {
+        document.getElementById(t + "Tab").classList.toggle("hidden", t !== name);
+        document.getElementById("tab" + t.charAt(0).toUpperCase() + t.slice(1) + "Btn")
+          .classList.toggle("active", t === name);
+      });
+    }
+
+    async function loadPortalData() {
+      clearMsg("portalMsg");
+      const dateVal = document.getElementById("filterDate").value;
+      const q = dateVal ? `?date=${encodeURIComponent(dateVal)}` : "";
+
+      const [dashRes, apptsRes] = await Promise.all([
+        fetch(`${API_ROOT}/portal/dashboard${q}`, { headers: authHeaders() }),
+        fetch(`${API_ROOT}/portal/appointments${q}`, { headers: authHeaders() })
+      ]);
+
+      if (dashRes.status === 401 || apptsRes.status === 401) {
+        return logout();
+      }
+
+      if (dashRes.ok) {
+        const d = await dashRes.json();
+        currentClinicId = d.clinicId;
+        await loadDoctorsForManual(currentClinicId);
+        document.getElementById("clinicTitleLabel").textContent = `${d.clinicNameAr} (${d.clinicCode})`;
+        document.getElementById("statPending").textContent = d.pendingApprovalCount ?? 0;
+        document.getElementById("statConfirmed").textContent = d.confirmedTodayCount ?? 0;
+        document.getElementById("statCompleted").textContent = d.completedTodayCount ?? 0;
+        document.getElementById("statCancelled").textContent = d.cancelledTodayCount ?? 0;
+        document.getElementById("setAutoApprove").checked = !!d.autoApproveBookings;
+        document.getElementById("setMapsUrl").value = d.googleMapsUrl || "";
+        document.getElementById("setWebhookUrl").value = d.webhookUrl || "";
+      }
+
+      if (apptsRes.ok) {
+        allAppointments = await apptsRes.json();
+        renderAppointments();
+      }
+    }
+
+    function statusBadge(status, label) {
+      let cls = "b-pending";
+      if (status === 1 || status === 2 || status === 3) cls = "b-ok";
+      if (status === 4 || status === 5 || status === 7) cls = "b-bad";
+      return `<span class="badge ${cls}">${label}</span>`;
+    }
+
+    function renderAppointments() {
+      const stFilter = document.getElementById("filterStatus").value;
+      const rows = allAppointments.filter(a => stFilter === "all" || String(a.status) === stFilter);
+      const tbody = document.getElementById("appointmentsBody");
+
+      if (!rows.length) {
+        tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:#546e86;">لا توجد مواعيد مطابقة للفلتر</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = rows.map(a => {
+        const canDecide = a.status === 0 || a.status === 8;
+        return `
+          <tr>
+            <td><strong>${a.bookingReference}</strong></td>
+            <td>${a.patientName}${a.patientNotes ? `<br><small style="color:#546e86">${a.patientNotes}</small>` : ""}</td>
+            <td dir="ltr">${a.patientPhone}</td>
+            <td>${a.doctorNameAr}</td>
+            <td>${a.appointmentDate} • ${a.startTime}${a.proposedDate ? `<br><small style="color:#9a5b00">مقترح: ${a.proposedDate} ${a.proposedStartTime || ""}</small>` : ""}</td>
+            <td>${a.visitTypeLabelAr}</td>
+            <td>${statusBadge(a.status, a.statusLabelAr)}</td>
+            <td>
+              <div class="actions">
+                ${canDecide ? `<button class="btn-ok" onclick="approveAppt(${a.id})">قبول</button>` : ""}
+                ${canDecide ? `<button class="btn-bad" onclick="rejectAppt(${a.id})">رفض</button>` : ""}
+                ${canDecide ? `<button class="btn-warn" onclick="openRescheduleModal(${a.id}, '${a.appointmentDate}', '${a.startTime}')">موعد بديل</button>` : ""}
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    async function approveAppt(id) {
+      const res = await fetch(`${API_ROOT}/portal/appointments/${id}/approve`, {
+        method: "POST",
+        headers: authHeaders()
+      });
+      const d = await res.json().catch(() => ({}));
+      showMsg("portalMsg", d.message || "تم التحديث", !res.ok);
+      await loadPortalData();
+    }
+
+    async function rejectAppt(id) {
+      const reasonAr = prompt("سبب رفض الموعد (اختياري):");
+      if (reasonAr === null) return;
+      const res = await fetch(`${API_ROOT}/portal/appointments/${id}/reject`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ reasonAr })
+      });
+      const d = await res.json().catch(() => ({}));
+      showMsg("portalMsg", d.message || "تم التحديث", !res.ok);
+      await loadPortalData();
+    }
+
+    function openRescheduleModal(id, dateStr, timeStr) {
+      document.getElementById("propApptId").value = id;
+      if (dateStr) document.getElementById("propDate").value = dateStr;
+      if (timeStr) document.getElementById("propTime").value = timeStr.slice(0, 5);
+      document.getElementById("propNote").value = "";
+      document.getElementById("rescheduleModal").classList.add("open");
+    }
+
+    function closeRescheduleModal() {
+      document.getElementById("rescheduleModal").classList.remove("open");
+    }
+
+    async function submitProposeReschedule() {
+      const id = document.getElementById("propApptId").value;
+      const proposedDate = document.getElementById("propDate").value;
+      let t = document.getElementById("propTime").value;
+      if (t.length === 5) t += ":00";
+      const noteAr = document.getElementById("propNote").value.trim();
+
+      const res = await fetch(`${API_ROOT}/portal/appointments/${id}/propose-reschedule`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ proposedDate, proposedStartTime: t, noteAr })
+      });
+      const d = await res.json().catch(() => ({}));
+      closeRescheduleModal();
+      showMsg("portalMsg", d.message || "تم إرسال الاقتراح", !res.ok);
+      await loadPortalData();
+    }
+
+    async function loadDoctorsForManual(clinicIdOverride = null) {
+      let targetClinicId = Number(clinicIdOverride || currentClinicId || 0);
+      if (!targetClinicId) {
+        const tok = getToken();
+        if (tok && tok.split(".").length === 3) {
+          try {
+            const payload = JSON.parse(atob(tok.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+            targetClinicId = Number(payload.clinicId || payload.ClinicId || 0);
+          } catch (_) {}
+        }
+      }
+
+      const sel = document.getElementById("manualDoctorId");
+      if (!targetClinicId) {
+        sel.innerHTML = `<option value="">لم يتم تحديد رقم العيادة</option>`;
+        return;
+      }
+
+      currentClinicId = targetClinicId;
+      sel.innerHTML = `<option value="">جاري تحميل الأطباء...</option>`;
+
+      try {
+        const res = await fetch(`${API_ROOT}/clinics/${targetClinicId}/doctors`);
+        if (!res.ok) {
+          sel.innerHTML = `<option value="">تعذر جلب الأطباء (${res.status})</option>`;
+          return;
+        }
+        const docs = await res.json();
+        if (!Array.isArray(docs) || docs.length === 0) {
+          sel.innerHTML = `<option value="">لا يوجد أطباء مضافون لهذه العيادة</option>`;
+          return;
+        }
+        sel.innerHTML = docs.map(d => {
+          const id = d.id ?? d.Id;
+          const name = d.fullNameAr ?? d.FullNameAr ?? "طبيب";
+          const fee = d.consultationFeeJod ?? d.ConsultationFeeJod;
+          return `<option value="${id}">${name}${fee != null ? ` (${fee} د.أ)` : ""}</option>`;
+        }).join("");
+      } catch (err) {
+        sel.innerHTML = `<option value="">خطأ في الاتصال بجلب الأطباء</option>`;
+      }
+    }
+
+    async function createManualAppointment() {
+      const doctorId = Number(document.getElementById("manualDoctorId").value);
+      if (!doctorId) {
+        return showMsg("portalMsg", "يرجى اختيار طبيب تابع للعيادة أولاً (أو إضافة طبيب من لوحة المدير العام)", true);
+      }
+      let startTime = document.getElementById("manualStartTime").value;
+      if (!startTime) {
+        return showMsg("portalMsg", "يرجى تحديد وقت البداية", true);
+      }
+      if (startTime.length === 5) startTime += ":00";
+
+      const payload = {
+        doctorId,
+        patientName: document.getElementById("manualPatientName").value.trim(),
+        patientPhone: document.getElementById("manualPatientPhone").value.trim(),
+        visitType: Number(document.getElementById("manualVisitType").value),
+        appointmentDate: document.getElementById("manualDate").value,
+        startTime,
+        patientNotes: document.getElementById("manualNotes").value.trim() || null
+      };
+
+      const res = await fetch(`${API_ROOT}/portal/appointments/manual`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify(payload)
+      });
+      const d = await res.json().catch(() => ({}));
+      showMsg("portalMsg", d.message || "تم تسجيل الحجز", !res.ok);
+      if (res.ok) {
+        document.getElementById("manualPatientName").value = "";
+        document.getElementById("manualPatientPhone").value = "";
+        document.getElementById("manualNotes").value = "";
+        await loadPortalData();
+        switchTab("appts");
+      }
+    }
+
+    async function saveSettings() {
+      const payload = {
+        autoApproveBookings: document.getElementById("setAutoApprove").checked,
+        googleMapsUrl: document.getElementById("setMapsUrl").value.trim() || null,
+        webhookUrl: document.getElementById("setWebhookUrl").value.trim() || null
+      };
+      const res = await fetch(`${API_ROOT}/portal/settings`, {
+        method: "PUT",
+        headers: authHeaders(),
+        body: JSON.stringify(payload)
+      });
+      const d = await res.json().catch(() => ({}));
+      showMsg("portalMsg", d.message || "تم حفظ الإعدادات", !res.ok);
+      await loadPortalData();
+    }
+
+    if (getToken()) {
+      enterPortal();
+    }
+  </script>
+</body>
+</html>
