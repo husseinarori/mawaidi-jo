@@ -1,0 +1,55 @@
+using MawaidiClinics.Api.Data;
+using MawaidiClinics.Api.Models;
+
+namespace MawaidiClinics.Api.Services;
+
+public interface IPatientNotificationService
+{
+    void QueueNotification(
+        string patientPhone,
+        int? appointmentId,
+        string? bookingReference,
+        string type,
+        string titleAr,
+        string titleEn,
+        string bodyAr,
+        string bodyEn);
+}
+
+public class PatientNotificationService : IPatientNotificationService
+{
+    private readonly AppDbContext _db;
+
+    public PatientNotificationService(AppDbContext db)
+    {
+        _db = db;
+    }
+
+    public void QueueNotification(
+        string patientPhone,
+        int? appointmentId,
+        string? bookingReference,
+        string type,
+        string titleAr,
+        string titleEn,
+        string bodyAr,
+        string bodyEn)
+    {
+        if (string.IsNullOrWhiteSpace(patientPhone))
+            return;
+
+        _db.PatientNotifications.Add(new PatientNotification
+        {
+            PatientPhone = patientPhone.Trim(),
+            AppointmentId = appointmentId,
+            BookingReference = bookingReference,
+            Type = type,
+            TitleAr = titleAr,
+            TitleEn = titleEn,
+            BodyAr = bodyAr,
+            BodyEn = bodyEn,
+            IsRead = false,
+            CreatedAt = DateTime.UtcNow
+        });
+    }
+}

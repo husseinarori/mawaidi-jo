@@ -1,0 +1,778 @@
+﻿<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>بوابة العيادة — مواعيدي الأردن</title>
+  <link rel="stylesheet" href="/css/mawaidi-ds.css" />
+</head>
+<body>
+  <!-- ======================================================================
+       SPLIT CLINIC AUTHENTICATION SCREEN
+       ====================================================================== -->
+  <section id="loginSection" class="mwd-login-page">
+    <aside class="mwd-login-showcase">
+      <div>
+        <div class="mwd-brand-lockup" style="margin-bottom:28px;">
+          <div class="mwd-brand-mark">م</div>
+          <div class="mwd-brand-text">
+            <span class="mwd-brand-name" data-i18n="brandName">مواعيدي الأردن</span>
+            <span class="mwd-brand-sub" data-i18n="brandSub">بوابة إدارة العيادات</span>
+          </div>
+        </div>
+
+        <span class="mwd-showcase-pill">
+          <span class="mwd-sync-dot"></span>
+          <span data-i18n="showcasePill">منصة الرعاية الصحية الموثوقة في الأردن</span>
+        </span>
+
+        <h1 class="mwd-showcase-title" data-i18n="showcaseTitle">إدارة ذكية لمواعيد عيادتك بلحظات</h1>
+        <p class="mwd-showcase-desc" data-i18n="showcaseDesc">
+          نظام متكامل يربط الحجوزات الفورية، تنظيم جدول الأطباء، والتحكم بالسعة الساعية بواجهة عربية احترافية.
+        </p>
+
+        <div class="mwd-feature-list">
+          <div class="mwd-feature-item">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#5eead4" stroke-width="2"><path d="M20 6L9 17l-5-5"/></svg>
+            <span data-i18n="feat1">مزامنة لحظية وآمنة مع تطبيق المرضى والموقع</span>
+          </div>
+          <div class="mwd-feature-item">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#5eead4" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            <span data-i18n="feat2">حماية تلقائية من التعارض وتجاوز الطاقة الاستيعابية</span>
+          </div>
+          <div class="mwd-feature-item">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#5eead4" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+            <span data-i18n="feat3">سجل تدقيق كامل لكل تغيير في حالة الموعد</span>
+          </div>
+        </div>
+      </div>
+
+      <div style="font-size:12.5px;color:#94a3b8;">
+        Mawaidi JO &bull; Jordan Healthcare Scheduling Platform
+      </div>
+    </aside>
+
+    <div class="mwd-login-panel">
+      <div class="mwd-login-topbar">
+        <div class="mwd-lang-toggle" role="group" aria-label="Language">
+          <button type="button" class="mwd-lang-btn" data-lang-btn="ar" onclick="changeLang('ar')">العربية</button>
+          <button type="button" class="mwd-lang-btn" data-lang-btn="en" onclick="changeLang('en')">EN</button>
+        </div>
+      </div>
+
+      <div class="mwd-login-card">
+        <div>
+          <h2 style="margin:0 0 6px;font-size:21px;font-weight:800;" data-i18n="loginTitle">تسجيل دخول العيادة</h2>
+          <p style="margin:0;font-size:13.5px;color:var(--mwd-text-muted);" data-i18n="loginSubtitle">أدخل رمز العيادة وكلمة المرور للوصول إلى لوحة التحكم</p>
+        </div>
+
+        <div id="loginMsg" class="mwd-banner hidden"></div>
+
+        <form id="loginForm" onsubmit="event.preventDefault(); loginClinic();" style="display:flex;flex-direction:column;gap:14px;">
+          <div class="mwd-field">
+            <label class="mwd-label" for="loginCode" data-i18n="clinicCodeLabel">رمز العيادة</label>
+            <input id="loginCode" class="mwd-input mwd-num" type="text" autocomplete="username" data-i18n-ph="clinicCodePh" placeholder="مثال: CLN-101" />
+          </div>
+
+          <div class="mwd-field">
+            <label class="mwd-label" for="loginPassword" data-i18n="passwordLabel">كلمة المرور</label>
+            <input id="loginPassword" class="mwd-input" type="password" autocomplete="current-password" data-i18n-ph="passwordPh" placeholder="أدخل كلمة المرور" />
+          </div>
+
+          <button id="loginSubmitBtn" type="submit" class="mwd-btn mwd-btn-primary" style="width:100%;padding:12px;">
+            <span data-i18n="loginBtn">دخول إلى البوابة</span>
+          </button>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================================================================
+       CLINIC PORTAL APP SHELL (SIDEBAR + HEADER + SPRINT 1 VIEWS)
+       ====================================================================== -->
+  <div id="portalSection" class="mwd-shell hidden">
+    <div id="sidebarBackdrop" class="mwd-sidebar-backdrop" onclick="closeMobileSidebar()"></div>
+
+    <aside id="portalSidebar" class="mwd-sidebar" aria-label="Portal Navigation">
+      <div class="mwd-sidebar-brand">
+        <div class="mwd-brand-lockup">
+          <div class="mwd-brand-mark">م</div>
+          <div class="mwd-brand-text">
+            <span class="mwd-brand-name" data-i18n="brandName">مواعيدي الأردن</span>
+            <span class="mwd-brand-sub" data-i18n="brandSub">بوابة إدارة العيادات</span>
+          </div>
+        </div>
+        <button type="button" class="mwd-btn mwd-btn-icon mwd-mobile-trigger" style="color:#94a3b8;" onclick="closeMobileSidebar()" aria-label="Close">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <div class="mwd-sidebar-clinic">
+        <div id="clinicAvatar" class="mwd-clinic-avatar">ع</div>
+        <div class="mwd-clinic-pill-meta">
+          <div id="sidebarClinicName" class="mwd-clinic-pill-name">...</div>
+          <div id="sidebarClinicCode" class="mwd-clinic-pill-code mwd-num">CLN</div>
+        </div>
+      </div>
+
+      <nav class="mwd-sidebar-nav">
+        <div class="mwd-nav-group-label" data-i18n="navOverview">نظرة عامة</div>
+        <button id="navDashboardBtn" type="button" class="mwd-nav-item active" onclick="switchView('dashboard')">
+          <span class="mwd-nav-item-main">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
+            <span class="mwd-nav-label" data-i18n="tabDashboard">لوحة المتابعة</span>
+          </span>
+        </button>
+
+        <div class="mwd-nav-group-label" data-i18n="navOperations">العمليات اليومية</div>
+        <button id="navApptsBtn" type="button" class="mwd-nav-item" onclick="switchView('appts')">
+          <span class="mwd-nav-item-main">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+            <span class="mwd-nav-label" data-i18n="tabAppts">إدارة المواعيد</span>
+          </span>
+          <span id="navPendingBadge" class="mwd-nav-badge hidden">0</span>
+        </button>
+
+        <button id="navCalendarBtn" type="button" class="mwd-nav-item" onclick="switchView('calendar')">
+          <span class="mwd-nav-item-main">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+            <span class="mwd-nav-label" data-i18n="tabCalendar">التقويم</span>
+          </span>
+        </button>
+
+        <button id="navManualBtn" type="button" class="mwd-nav-item" onclick="switchView('manual')">
+          <span class="mwd-nav-item-main">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
+            <span class="mwd-nav-label" data-i18n="tabManual">حجز يدوي</span>
+          </span>
+        </button>
+
+        <div class="mwd-nav-group-label" data-i18n="navResources">الكادر الطبي</div>
+        <button id="navDoctorsBtn" type="button" class="mwd-nav-item" onclick="switchView('doctors')">
+          <span class="mwd-nav-item-main">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            <span class="mwd-nav-label" data-i18n="tabDoctors">الأطباء</span>
+          </span>
+        </button>
+
+        <div class="mwd-nav-group-label" data-i18n="navConfig">الإعدادات</div>
+        <button id="navSettingsBtn" type="button" class="mwd-nav-item" onclick="switchView('settings')">
+          <span class="mwd-nav-item-main">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span class="mwd-nav-label" data-i18n="tabSettings">إعدادات العيادة</span>
+          </span>
+        </button>
+      </nav>
+
+      <div class="mwd-sidebar-footer">
+        <button type="button" class="mwd-nav-item" style="color:#fda4af;" onclick="logout()">
+          <span class="mwd-nav-item-main">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            <span class="mwd-nav-label" data-i18n="signOut">تسجيل خروج</span>
+          </span>
+        </button>
+      </div>
+    </aside>
+
+    <div class="mwd-main">
+      <!-- STICKY TOP HEADER -->
+      <header class="mwd-header">
+        <div class="mwd-header-start">
+          <button type="button" class="mwd-btn mwd-btn-secondary mwd-btn-icon mwd-mobile-trigger" onclick="openMobileSidebar()" aria-label="Menu">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+          <button type="button" class="mwd-btn mwd-btn-ghost mwd-btn-icon mwd-desktop-collapse" onclick="toggleSidebarCollapse()" aria-label="Toggle Sidebar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+          </button>
+          <div class="mwd-header-title-wrap">
+            <div class="mwd-breadcrumbs">
+              <span data-i18n="breadcrumbPortal">بوابة العيادة</span>
+              <span>/</span>
+              <span id="breadcrumbCurrent">لوحة المتابعة</span>
+            </div>
+            <h1 id="headerPageTitle" class="mwd-page-title">لوحة المتابعة</h1>
+          </div>
+        </div>
+
+        <div class="mwd-header-end">
+          <div class="mwd-header-search">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input id="headerSearchInput" type="search" data-i18n-ph="headerSearchPh" placeholder="بحث برقم المرجع أو الهاتف..." onkeydown="if(event.key==='Enter'){ jumpToSearch(this.value); }" />
+          </div>
+
+          <div class="mwd-popover-wrap">
+            <button type="button" class="mwd-btn mwd-btn-secondary mwd-btn-icon" onclick="mwdToggleMenu('notifPopover', event)" aria-label="Notifications" style="position:relative;">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+              <span id="headerNotifDot" class="mwd-notif-dot hidden"></span>
+            </button>
+            <div id="notifPopover" class="mwd-popover">
+              <div class="mwd-popover-head">
+                <span data-i18n="notificationsTitle">التنبيهات والنشاط الأخير</span>
+                <span id="notifCountPill" class="mwd-badge warn">0</span>
+              </div>
+              <div id="notifPopoverList" class="mwd-popover-list"></div>
+            </div>
+          </div>
+
+          <div class="mwd-lang-toggle" role="group" aria-label="Language">
+            <button type="button" class="mwd-lang-btn" data-lang-btn="ar" onclick="changeLang('ar')">العربية</button>
+            <button type="button" class="mwd-lang-btn" data-lang-btn="en" onclick="changeLang('en')">EN</button>
+          </div>
+
+          <div class="mwd-popover-wrap">
+            <button type="button" class="mwd-profile-btn" onclick="mwdToggleMenu('profilePopover', event)">
+              <span id="headerProfileAvatar" class="mwd-profile-avatar">ع</span>
+              <span id="headerProfileCode" class="mwd-num">CLN</span>
+            </button>
+            <div id="profilePopover" class="mwd-popover" style="width:260px;">
+              <div class="mwd-popover-head" style="flex-direction:column;align-items:flex-start;gap:4px;">
+                <div id="profileClinicName" style="font-size:13.5px;font-weight:800;">...</div>
+                <div id="profileAutoChip" class="mwd-badge neutral">...</div>
+              </div>
+              <div class="mwd-popover-list">
+                <button type="button" class="mwd-popover-item" onclick="closePopovers();switchView('settings');">
+                  <strong data-i18n="tabSettings">إعدادات العيادة</strong>
+                </button>
+                <button type="button" class="mwd-popover-item" style="color:var(--mwd-bad-fg);" onclick="closePopovers();logout();">
+                  <strong data-i18n="signOut">تسجيل خروج</strong>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <!-- MAIN WORKSPACE -->
+      <main class="mwd-content">
+        <div id="portalMsg" class="mwd-banner hidden"></div>
+
+        <!-- ================================================================
+             VIEW 1: DASHBOARD (6 KPIs, Trends Chart, Doctors, Queues, Activity)
+             ================================================================ -->
+        <section id="dashboardView" class="mwd-view" style="display:flex;flex-direction:column;gap:18px;">
+          <div class="mwd-quick-actions">
+            <div>
+              <strong style="font-size:14.5px;" data-i18n="quickActionsTitle">إجراءات سريعة</strong>
+              <span id="headerPageSub" style="display:block;font-size:12.5px;color:var(--mwd-text-muted);" data-i18n="subDashboard">ملخص الأداء، مؤشرات اليوم، اتجاهات الحجز والنشاط المباشر</span>
+            </div>
+            <div class="mwd-actions">
+              <span id="autoApproveChip" class="mwd-badge neutral">...</span>
+              <button type="button" class="mwd-btn mwd-btn-primary mwd-btn-sm" onclick="switchView('manual')" data-i18n="quickManualBtn">+ حجز يدوي</button>
+              <button type="button" class="mwd-btn mwd-btn-secondary mwd-btn-sm" onclick="filterPendingAndOpen()" data-i18n="reviewPendingBtn">مراجعة المعلّقة</button>
+              <button type="button" class="mwd-btn mwd-btn-secondary mwd-btn-sm" onclick="switchView('calendar')" data-i18n="openCalendarBtn">فتح التقويم</button>
+              <button type="button" class="mwd-btn mwd-btn-ghost mwd-btn-sm" onclick="loadPortalData(false, true)" data-i18n="refreshBtn">تحديث</button>
+            </div>
+          </div>
+
+          <div class="mwd-kpi-grid-6">
+            <article class="mwd-stat-card">
+              <div class="mwd-stat-top">
+                <span class="mwd-stat-label" data-i18n="statTotalAll">إجمالي المواعيد</span>
+                <span class="mwd-stat-icon teal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></span>
+              </div>
+              <div id="statTotalAll" class="mwd-stat-value mwd-num">0</div>
+              <div class="mwd-stat-foot" data-i18n="statTotalAllMeta">جميع السجلات المسجلة</div>
+            </article>
+
+            <article class="mwd-stat-card">
+              <div class="mwd-stat-top">
+                <span class="mwd-stat-label" data-i18n="statTodayTotal">مواعيد اليوم</span>
+                <span class="mwd-stat-icon info"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg></span>
+              </div>
+              <div id="statTodayTotal" class="mwd-stat-value mwd-num">0</div>
+              <div class="mwd-stat-foot" data-i18n="statTodayMeta">جدول اليوم الفعلي</div>
+            </article>
+
+            <article class="mwd-stat-card">
+              <div class="mwd-stat-top">
+                <span class="mwd-stat-label" data-i18n="statPending">بانتظار التأكيد</span>
+                <span class="mwd-stat-icon warn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 8v4l3 3"/><circle cx="12" cy="12" r="9"/></svg></span>
+              </div>
+              <div id="statPending" class="mwd-stat-value mwd-num">0</div>
+              <div class="mwd-stat-foot" data-i18n="statPendingMeta">تتطلب قرار العيادة</div>
+            </article>
+
+            <article class="mwd-stat-card">
+              <div class="mwd-stat-top">
+                <span class="mwd-stat-label" data-i18n="statConfirmed">مواعيد مؤكدة</span>
+                <span class="mwd-stat-icon ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 6L9 17l-5-5"/></svg></span>
+              </div>
+              <div id="statConfirmed" class="mwd-stat-value mwd-num">0</div>
+              <div class="mwd-stat-foot" data-i18n="statConfirmedMeta">جاهزة للاستقبال</div>
+            </article>
+
+            <article class="mwd-stat-card">
+              <div class="mwd-stat-top">
+                <span class="mwd-stat-label" data-i18n="statCompleted">مواعيد مكتملة</span>
+                <span class="mwd-stat-icon info"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg></span>
+              </div>
+              <div id="statCompleted" class="mwd-stat-value mwd-num">0</div>
+              <div class="mwd-stat-foot" data-i18n="statCompletedMeta">زيارات منجزة</div>
+            </article>
+
+            <article class="mwd-stat-card">
+              <div class="mwd-stat-top">
+                <span class="mwd-stat-label" data-i18n="statCancelled">ملغاة / مرفوضة</span>
+                <span class="mwd-stat-icon bad"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M15 9l-6 6M9 9l6 6"/></svg></span>
+              </div>
+              <div id="statCancelled" class="mwd-stat-value mwd-num">0</div>
+              <div class="mwd-stat-foot" data-i18n="statCancelledMeta">إلغاء أو رفض</div>
+            </article>
+          </div>
+
+          <div class="mwd-dash-grid-2">
+            <div class="mwd-card">
+              <div class="mwd-card-header">
+                <div>
+                  <h2 class="mwd-card-title" data-i18n="trendsTitle">اتجاهات المواعيد (14 يوماً)</h2>
+                  <p class="mwd-card-subtitle" data-i18n="trendsSub">توزيع الحجوزات اليومية الفعلي من قاعدة البيانات</p>
+                </div>
+                <div class="mwd-chart-legend">
+                  <span><span class="mwd-legend-dot" style="background:#cbd5e1;"></span><span data-i18n="legendTotal">الإجمالي</span></span>
+                  <span><span class="mwd-legend-dot" style="background:#0f766e;"></span><span data-i18n="legendConfirmed">مؤكد / مكتمل</span></span>
+                  <span><span class="mwd-legend-dot" style="background:#ef4444;"></span><span data-i18n="legendCancelled">ملغي / مرفوض</span></span>
+                </div>
+              </div>
+              <div id="trendsChartWrap" class="mwd-card-body mwd-chart-wrap"></div>
+            </div>
+
+            <div class="mwd-card">
+              <div class="mwd-card-header">
+                <div>
+                  <h2 class="mwd-card-title" data-i18n="doctorsOverviewTitle">نظرة عامة على الأطباء</h2>
+                  <p class="mwd-card-subtitle" data-i18n="doctorsOverviewSub">أحمال اليوم وإجمالي المواعيد لكل طبيب</p>
+                </div>
+              </div>
+              <div id="doctorsOverviewBody" class="mwd-card-body mwd-doctor-list"></div>
+            </div>
+          </div>
+
+          <div class="mwd-dash-grid-3">
+            <div class="mwd-card">
+              <div class="mwd-card-header">
+                <div>
+                  <h2 class="mwd-card-title" data-i18n="upcomingTitle">المواعيد القادمة</h2>
+                  <p class="mwd-card-subtitle" data-i18n="upcomingSub">أقرب الحجوزات النشطة المرتبة زمنياً</p>
+                </div>
+                <button type="button" class="mwd-btn mwd-btn-secondary mwd-btn-sm" onclick="switchView('appts')" data-i18n="viewAllAppts">كل المواعيد</button>
+              </div>
+              <div class="mwd-table-wrap">
+                <table class="mwd-table">
+                  <thead>
+                    <tr>
+                      <th data-i18n="thRef">المرجع</th>
+                      <th data-i18n="thPatient">المريض</th>
+                      <th data-i18n="thDoctor">الطبيب</th>
+                      <th data-i18n="thTime">الوقت</th>
+                      <th data-i18n="thStatus">الحالة</th>
+                    </tr>
+                  </thead>
+                  <tbody id="upcomingBody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="mwd-card">
+              <div class="mwd-card-header">
+                <div>
+                  <h2 class="mwd-card-title" data-i18n="recentTitle">أحدث الحجوزات</h2>
+                  <p class="mwd-card-subtitle" data-i18n="recentSub">آخر المواعيد المسجلة عبر البوابة والتطبيق</p>
+                </div>
+              </div>
+              <div class="mwd-table-wrap">
+                <table class="mwd-table">
+                  <thead>
+                    <tr>
+                      <th data-i18n="thRef">المرجع</th>
+                      <th data-i18n="thPatient">المريض</th>
+                      <th data-i18n="thDate">التاريخ</th>
+                      <th data-i18n="thStatus">الحالة</th>
+                    </tr>
+                  </thead>
+                  <tbody id="recentBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="mwd-card">
+            <div class="mwd-card-header">
+              <div>
+                <h2 class="mwd-card-title" data-i18n="dailyActivityTitle">سجل النشاط اليومي</h2>
+                <p class="mwd-card-subtitle" data-i18n="dailyActivitySub">أحدث انتقالات الحالة في سجل التدقيق</p>
+              </div>
+            </div>
+            <div id="dailyActivityBody" class="mwd-card-body mwd-activity-list"></div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             VIEW 2: APPOINTMENTS MANAGEMENT
+             ================================================================ -->
+        <section id="apptsView" class="mwd-view hidden">
+          <div class="mwd-card">
+            <div class="mwd-card-header">
+              <div>
+                <h2 class="mwd-card-title" data-i18n="tabAppts">إدارة المواعيد</h2>
+                <p class="mwd-card-subtitle" data-i18n="subAppts">بحث متقدم، فلاتر، ترقيم صفحات، وإدارة دورة حياة المواعيد</p>
+              </div>
+              <div class="mwd-actions">
+                <button type="button" class="mwd-btn mwd-btn-primary mwd-btn-sm" onclick="switchView('manual')" data-i18n="quickManualBtn">+ حجز يدوي</button>
+                <button type="button" class="mwd-btn mwd-btn-secondary mwd-btn-sm" onclick="loadPortalData(false, true)" data-i18n="refreshBtn">تحديث</button>
+              </div>
+            </div>
+
+            <div class="mwd-card-body" style="border-bottom:1px solid var(--mwd-border);background:var(--mwd-surface-subtle);">
+              <div class="mwd-toolbar">
+                <div class="mwd-toolbar-item mwd-field" style="flex:1.4;">
+                  <label class="mwd-label" for="apptSearchInput" data-i18n="searchLabel">بحث</label>
+                  <input id="apptSearchInput" class="mwd-input" type="search" data-i18n-ph="searchApptsPh" placeholder="اسم المريض، الهاتف، المرجع..." oninput="apptPage=1;renderAppointments()" />
+                </div>
+                <div class="mwd-toolbar-item mwd-field">
+                  <label class="mwd-label" for="filterDateFrom" data-i18n="dateFromLabel">من تاريخ</label>
+                  <input id="filterDateFrom" class="mwd-input" type="date" onchange="apptPage=1;renderAppointments()" />
+                </div>
+                <div class="mwd-toolbar-item mwd-field">
+                  <label class="mwd-label" for="filterDateTo" data-i18n="dateToLabel">إلى تاريخ</label>
+                  <input id="filterDateTo" class="mwd-input" type="date" onchange="apptPage=1;renderAppointments()" />
+                </div>
+                <div class="mwd-toolbar-item mwd-field">
+                  <label class="mwd-label" for="filterDoctor" data-i18n="doctorFilterLabel">الطبيب</label>
+                  <select id="filterDoctor" class="mwd-select" onchange="apptPage=1;renderAppointments()">
+                    <option value="all" data-i18n="allDoctors">كل الأطباء</option>
+                  </select>
+                </div>
+                <div class="mwd-toolbar-item mwd-field">
+                  <label class="mwd-label" for="filterStatus" data-i18n="filterStatusLabel">الحالة</label>
+                  <select id="filterStatus" class="mwd-select" onchange="apptPage=1;renderAppointments()">
+                    <option value="all" data-i18n="filterAllStatuses">كل الحالات</option>
+                    <option value="0">بانتظار التأكيد / Pending</option>
+                    <option value="1">مؤكد / Confirmed</option>
+                    <option value="2">مرتبط بالعيادة / Synced</option>
+                    <option value="8">مقترح بديل / Reschedule Proposed</option>
+                    <option value="3">مكتمل / Completed</option>
+                    <option value="4">ملغي من المريض / Cancelled (Patient)</option>
+                    <option value="5">ملغي من العيادة / Cancelled (Clinic)</option>
+                    <option value="6">لم يحضر / No Show</option>
+                    <option value="7">مرفوض / Rejected</option>
+                  </select>
+                </div>
+                <div class="mwd-toolbar-item mwd-field">
+                  <label class="mwd-label" for="sortAppts" data-i18n="sortLabel">الترتيب</label>
+                  <select id="sortAppts" class="mwd-select" onchange="apptPage=1;renderAppointments()">
+                    <option value="date_desc" data-i18n="sortDateDesc">التاريخ: الأحدث أولاً</option>
+                    <option value="date_asc" data-i18n="sortDateAsc">التاريخ: الأقرب أولاً</option>
+                    <option value="patient_asc" data-i18n="sortPatientAsc">اسم المريض (أ-ي)</option>
+                  </select>
+                </div>
+                <div>
+                  <button type="button" class="mwd-btn mwd-btn-secondary" onclick="resetAppointmentFilters()" data-i18n="resetFiltersBtn">إعادة ضبط</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="mwd-table-wrap">
+              <table class="mwd-table">
+                <thead>
+                  <tr>
+                    <th data-i18n="thRef">المرجع</th>
+                    <th data-i18n="thPatient">المريض</th>
+                    <th data-i18n="thDoctor">الطبيب</th>
+                    <th data-i18n="thService">الخدمة / التخصص</th>
+                    <th data-i18n="thDate">التاريخ</th>
+                    <th data-i18n="thTime">الوقت</th>
+                    <th data-i18n="thStatus">الحالة</th>
+                    <th data-i18n="thSource">المصدر</th>
+                    <th data-i18n="thActions">الإجراءات</th>
+                  </tr>
+                </thead>
+                <tbody id="appointmentsBody"></tbody>
+              </table>
+            </div>
+
+            <div id="appointmentsPagination" class="mwd-pagination"></div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             VIEW 3: INTERACTIVE CALENDAR (DAY / WEEK / MONTH)
+             ================================================================ -->
+        <section id="calendarView" class="mwd-view hidden">
+          <div class="mwd-card">
+            <div class="mwd-card-header">
+              <div>
+                <h2 class="mwd-card-title" data-i18n="tabCalendar">التقويم</h2>
+                <p class="mwd-card-subtitle" data-i18n="subCalendar">عرض يومي وأسبوعي وشهري للمواعيد حسب الطبيب والحالة</p>
+              </div>
+              <div class="mwd-actions">
+                <div class="mwd-segmented" role="group" aria-label="Calendar Mode">
+                  <button id="calModeDay" type="button" class="mwd-seg-btn active" onclick="setCalendarMode('day')" data-i18n="calDay">يومي</button>
+                  <button id="calModeWeek" type="button" class="mwd-seg-btn" onclick="setCalendarMode('week')" data-i18n="calWeek">أسبوعي</button>
+                  <button id="calModeMonth" type="button" class="mwd-seg-btn" onclick="setCalendarMode('month')" data-i18n="calMonth">شهري</button>
+                </div>
+                <button type="button" class="mwd-btn mwd-btn-primary mwd-btn-sm" onclick="prefillManualFromCalendar(calCursorDate, '10:00')" data-i18n="quickManualBtn">+ حجز يدوي</button>
+              </div>
+            </div>
+
+            <div class="mwd-card-body" style="border-bottom:1px solid var(--mwd-border);background:var(--mwd-surface-subtle);">
+              <div class="mwd-toolbar" style="justify-content:space-between;align-items:center;">
+                <div class="mwd-actions">
+                  <button type="button" class="mwd-btn mwd-btn-secondary mwd-btn-sm" onclick="shiftCalendar(-1)">&#8249;</button>
+                  <button type="button" class="mwd-btn mwd-btn-secondary mwd-btn-sm" onclick="goCalendarToday()" data-i18n="calToday">اليوم</button>
+                  <button type="button" class="mwd-btn mwd-btn-secondary mwd-btn-sm" onclick="shiftCalendar(1)">&#8250;</button>
+                  <strong id="calRangeTitle" class="mwd-num" style="font-size:14.5px;margin-inline-start:8px;"></strong>
+                </div>
+
+                <div class="mwd-actions">
+                  <select id="calDoctorFilter" class="mwd-select" style="width:auto;min-width:170px;" onchange="renderCalendar()">
+                    <option value="all" data-i18n="allDoctors">كل الأطباء</option>
+                  </select>
+                  <select id="calStatusFilter" class="mwd-select" style="width:auto;min-width:160px;" onchange="renderCalendar()">
+                    <option value="all" data-i18n="filterAllStatuses">كل الحالات</option>
+                    <option value="0">بانتظار التأكيد / Pending</option>
+                    <option value="1">مؤكد / Confirmed</option>
+                    <option value="3">مكتمل / Completed</option>
+                    <option value="8">مقترح بديل / Proposed</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div id="calendarCanvas" class="mwd-card-body"></div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             VIEW 4: DOCTORS DIRECTORY (REAL BACKEND DATA)
+             ================================================================ -->
+        <section id="doctorsView" class="mwd-view hidden">
+          <div class="mwd-card">
+            <div class="mwd-card-header">
+              <div>
+                <h2 class="mwd-card-title" data-i18n="tabDoctors">الأطباء</h2>
+                <p class="mwd-card-subtitle" data-i18n="subDoctors">الأطباء المفعّلون، التخصصات، رسوم الكشف وأوقات الدوام</p>
+              </div>
+              <button type="button" class="mwd-btn mwd-btn-secondary mwd-btn-sm" onclick="loadDoctorsForManual(currentClinicId)" data-i18n="refreshBtn">تحديث</button>
+            </div>
+            <div id="doctorsDirectoryBody" class="mwd-card-body mwd-form-grid"></div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             VIEW 5: MANUAL BOOKING
+             ================================================================ -->
+        <section id="manualView" class="mwd-view hidden">
+          <div class="mwd-card">
+            <div class="mwd-card-header">
+              <div>
+                <h2 class="mwd-card-title" data-i18n="manualTitle">إضافة حجز يدوي (هاتفي / حضوري)</h2>
+                <p class="mwd-card-subtitle" data-i18n="subManual">تسجيل حجز حضوري أو هاتفي فوري مع فحص التوفر</p>
+              </div>
+            </div>
+            <div class="mwd-card-body" style="display:flex;flex-direction:column;gap:16px;">
+              <div class="mwd-form-grid">
+                <div class="mwd-field">
+                  <label class="mwd-label" for="manualDoctorId" data-i18n="manualDoctor">الطبيب</label>
+                  <select id="manualDoctorId" class="mwd-select"></select>
+                </div>
+                <div class="mwd-field">
+                  <label class="mwd-label" for="manualPatientName" data-i18n="manualPatientName">اسم المريض</label>
+                  <input id="manualPatientName" class="mwd-input" type="text" data-i18n-ph="manualPatientNamePh" placeholder="الاسم الكامل للمريض" />
+                </div>
+                <div class="mwd-field">
+                  <label class="mwd-label" for="manualPatientPhone" data-i18n="manualPhone">رقم الهاتف</label>
+                  <input id="manualPatientPhone" class="mwd-input mwd-num" type="text" data-i18n-ph="manualPhonePh" placeholder="0790000000" />
+                </div>
+                <div class="mwd-field">
+                  <label class="mwd-label" for="manualVisitType" data-i18n="manualVisitType">نوع الزيارة</label>
+                  <select id="manualVisitType" class="mwd-select">
+                    <option value="1" data-i18n="visitNew">كشف جديد</option>
+                    <option value="2" data-i18n="visitFollowUp">مراجعة</option>
+                  </select>
+                </div>
+                <div class="mwd-field">
+                  <label class="mwd-label" for="manualDate" data-i18n="manualDate">تاريخ الموعد</label>
+                  <input id="manualDate" class="mwd-input" type="date" />
+                </div>
+                <div class="mwd-field">
+                  <label class="mwd-label" for="manualStartTime" data-i18n="manualTime">وقت البداية (HH:mm)</label>
+                  <input id="manualStartTime" class="mwd-input mwd-num" type="time" value="10:00" />
+                </div>
+              </div>
+
+              <div class="mwd-field">
+                <label class="mwd-label" for="manualNotes" data-i18n="manualNotes">ملاحظات</label>
+                <input id="manualNotes" class="mwd-input" type="text" data-i18n-ph="manualNotesPh" placeholder="ملاحظات إضافية (اختياري)" />
+              </div>
+
+              <div>
+                <button id="manualSubmitBtn" type="button" class="mwd-btn mwd-btn-primary" onclick="createManualAppointment()">
+                  <span data-i18n="manualSubmit">تأكيد وإضافة الحجز</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             VIEW 6: CLINIC SETTINGS
+             ================================================================ -->
+        <section id="settingsView" class="mwd-view hidden">
+          <div class="mwd-card">
+            <div class="mwd-card-header">
+              <div>
+                <h2 class="mwd-card-title" data-i18n="settingsTitle">إعدادات العيادة والربط</h2>
+                <p class="mwd-card-subtitle" data-i18n="subSettings">تخصيص القبول التلقائي، الموقع، والربط الخارجي</p>
+              </div>
+            </div>
+            <div class="mwd-card-body" style="display:flex;flex-direction:column;gap:16px;max-width:720px;">
+              <label class="mwd-switch-row" for="setAutoApprove">
+                <div>
+                  <div style="font-weight:700;font-size:14px;" data-i18n="settingsAutoLabel">تأكيد الحجوزات تلقائياً (Auto-Approve)</div>
+                  <div style="font-size:12.5px;color:var(--mwd-text-muted);" data-i18n="settingsAutoHint">عند التفعيل يتم تأكيد حجوزات المرضى المتاحة فوراً دون انتظار موافقة يدوية.</div>
+                </div>
+                <input id="setAutoApprove" type="checkbox" />
+              </label>
+
+              <div class="mwd-field">
+                <label class="mwd-label" for="setMapsUrl" data-i18n="settingsMapsLabel">رابط الموقع على Google Maps</label>
+                <input id="setMapsUrl" class="mwd-input mwd-num" type="text" placeholder="https://maps.google.com/?q=..." />
+              </div>
+
+              <div class="mwd-field">
+                <label class="mwd-label" for="setWebhookUrl" data-i18n="settingsWebhookLabel">رابط Webhook للربط الخارجي</label>
+                <input id="setWebhookUrl" class="mwd-input mwd-num" type="text" placeholder="https://..." />
+              </div>
+
+              <div>
+                <button id="saveSettingsBtn" type="button" class="mwd-btn mwd-btn-primary" onclick="saveSettings()">
+                  <span data-i18n="settingsSave">حفظ الإعدادات</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       APPOINTMENT DETAILS SLIDE-OVER DRAWER
+       ====================================================================== -->
+  <div id="detailsDrawerBackdrop" class="mwd-drawer-backdrop" onclick="if(event.target===this) closeDetailsDrawer();">
+    <aside class="mwd-drawer" aria-label="Appointment Details">
+      <div class="mwd-drawer-header">
+        <div>
+          <h3 class="mwd-modal-title" data-i18n="detailsTitle">تفاصيل الموعد</h3>
+          <div id="drawerBookingRef" class="mwd-num" style="font-size:12.5px;color:var(--mwd-text-muted);"></div>
+        </div>
+        <button type="button" class="mwd-btn mwd-btn-ghost mwd-btn-icon" onclick="closeDetailsDrawer()" aria-label="Close">&times;</button>
+      </div>
+      <div id="drawerBody" class="mwd-drawer-body"></div>
+      <div id="drawerFooter" class="mwd-drawer-footer"></div>
+    </aside>
+  </div>
+
+  <!-- ======================================================================
+       MODALS: PROPOSE ALTERNATIVE, RESCHEDULE, REJECT, CANCEL
+       ====================================================================== -->
+  <div id="rescheduleModal" class="mwd-modal-backdrop">
+    <div class="mwd-modal">
+      <div class="mwd-modal-header">
+        <h3 class="mwd-modal-title" data-i18n="proposeModalTitle">اقتراح موعد بديل للمريض</h3>
+        <button type="button" class="mwd-btn mwd-btn-ghost mwd-btn-icon" onclick="closeRescheduleModal()">&times;</button>
+      </div>
+      <div class="mwd-modal-body">
+        <input type="hidden" id="propApptId" />
+        <div class="mwd-field">
+          <label class="mwd-label" for="propDate" data-i18n="proposeDate">التاريخ المقترح</label>
+          <input id="propDate" class="mwd-input" type="date" />
+        </div>
+        <div class="mwd-field">
+          <label class="mwd-label" for="propTime" data-i18n="proposeTime">الوقت المقترح</label>
+          <input id="propTime" class="mwd-input mwd-num" type="time" value="11:00" />
+        </div>
+        <div class="mwd-field">
+          <label class="mwd-label" for="propNote" data-i18n="proposeNote">ملاحظة للمريض</label>
+          <input id="propNote" class="mwd-input" type="text" data-i18n-ph="proposeNotePh" placeholder="مثال: يتوفر موعد بديل في هذا التوقيت" />
+        </div>
+      </div>
+      <div class="mwd-modal-footer">
+        <button type="button" class="mwd-btn mwd-btn-secondary" onclick="closeRescheduleModal()" data-i18n="proposeCancel">إلغاء</button>
+        <button type="button" class="mwd-btn mwd-btn-primary" onclick="submitProposeReschedule()" data-i18n="proposeSend">إرسال الاقتراح</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="clinicRescheduleModal" class="mwd-modal-backdrop">
+    <div class="mwd-modal">
+      <div class="mwd-modal-header">
+        <h3 class="mwd-modal-title" data-i18n="rescheduleModalTitle">تعديل موعد الحجز</h3>
+        <button type="button" class="mwd-btn mwd-btn-ghost mwd-btn-icon" onclick="closeClinicRescheduleModal()">&times;</button>
+      </div>
+      <div class="mwd-modal-body">
+        <input type="hidden" id="reschedApptId" />
+        <div class="mwd-field">
+          <label class="mwd-label" for="reschedDate" data-i18n="rescheduleDate">التاريخ الجديد</label>
+          <input id="reschedDate" class="mwd-input" type="date" />
+        </div>
+        <div class="mwd-field">
+          <label class="mwd-label" for="reschedTime" data-i18n="rescheduleTime">الوقت الجديد</label>
+          <input id="reschedTime" class="mwd-input mwd-num" type="time" value="11:00" />
+        </div>
+        <div class="mwd-field">
+          <label class="mwd-label" for="reschedNote" data-i18n="rescheduleNote">سبب التعديل (اختياري)</label>
+          <input id="reschedNote" class="mwd-input" type="text" />
+        </div>
+      </div>
+      <div class="mwd-modal-footer">
+        <button type="button" class="mwd-btn mwd-btn-secondary" onclick="closeClinicRescheduleModal()" data-i18n="proposeCancel">إلغاء</button>
+        <button type="button" class="mwd-btn mwd-btn-primary" onclick="submitClinicReschedule()" data-i18n="rescheduleConfirm">حفظ الموعد الجديد</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="rejectModal" class="mwd-modal-backdrop">
+    <div class="mwd-modal">
+      <div class="mwd-modal-header">
+        <h3 class="mwd-modal-title" data-i18n="rejectModalTitle">سبب رفض الموعد</h3>
+        <button type="button" class="mwd-btn mwd-btn-ghost mwd-btn-icon" onclick="closeRejectModal()">&times;</button>
+      </div>
+      <div class="mwd-modal-body">
+        <input type="hidden" id="rejectApptId" />
+        <div class="mwd-field">
+          <label class="mwd-label" for="rejectReasonInput" data-i18n="rejectReasonLabel">سبب الرفض (اختياري ويظهر للمريض)</label>
+          <textarea id="rejectReasonInput" class="mwd-textarea" rows="3" data-i18n-ph="rejectReasonPh" placeholder="مثال: الطبيب غير متاح في هذه الفترة"></textarea>
+        </div>
+      </div>
+      <div class="mwd-modal-footer">
+        <button type="button" class="mwd-btn mwd-btn-secondary" onclick="closeRejectModal()" data-i18n="proposeCancel">إلغاء</button>
+        <button type="button" class="mwd-btn mwd-btn-bad" onclick="submitRejectAppt()" data-i18n="rejectConfirm">تأكيد الرفض</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="cancelModal" class="mwd-modal-backdrop">
+    <div class="mwd-modal">
+      <div class="mwd-modal-header">
+        <h3 class="mwd-modal-title" data-i18n="cancelModalTitle">تأكيد إلغاء الموعد من العيادة</h3>
+        <button type="button" class="mwd-btn mwd-btn-ghost mwd-btn-icon" onclick="closeCancelModal()">&times;</button>
+      </div>
+      <div class="mwd-modal-body">
+        <input type="hidden" id="cancelApptId" />
+        <div class="mwd-field">
+          <label class="mwd-label" for="cancelReasonInput" data-i18n="cancelReasonLabel">سبب الإلغاء (اختياري)</label>
+          <textarea id="cancelReasonInput" class="mwd-textarea" rows="3"></textarea>
+        </div>
+      </div>
+      <div class="mwd-modal-footer">
+        <button type="button" class="mwd-btn mwd-btn-secondary" onclick="closeCancelModal()" data-i18n="proposeCancel">إلغاء</button>
+        <button type="button" class="mwd-btn mwd-btn-bad" onclick="submitCancelAppt()" data-i18n="cancelConfirm">تأكيد الإلغاء</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/js/mawaidi-ui.js"></script>
+  <script src="/js/clinic-portal-app.js"></script>
+</body>
+</html>
