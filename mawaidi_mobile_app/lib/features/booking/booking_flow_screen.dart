@@ -11,6 +11,8 @@ class BookingFlowScreen extends StatefulWidget {
   final ClinicSummary clinic;
   final List<DoctorItem>? preselectedDoctors;
   final int? preselectedDoctorId;
+  final DateTime? preselectedDate;
+  final String? preselectedSlot;
 
   const BookingFlowScreen({
     super.key,
@@ -18,6 +20,8 @@ class BookingFlowScreen extends StatefulWidget {
     required this.clinic,
     this.preselectedDoctors,
     this.preselectedDoctorId,
+    this.preselectedDate,
+    this.preselectedSlot,
   });
 
   @override
@@ -47,6 +51,9 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
     super.initState();
     if (widget.appState.savedName.isNotEmpty) _nameCtrl.text = widget.appState.savedName;
     if (widget.appState.savedPhone.isNotEmpty) _phoneCtrl.text = widget.appState.savedPhone;
+    if (widget.preselectedDate != null) {
+      _selectedDate = widget.preselectedDate!;
+    }
     _initDoctors();
   }
 
@@ -78,18 +85,21 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
         _doctors = docs;
         if (widget.preselectedDoctorId != null && docs.any((d) => d.id == widget.preselectedDoctorId)) {
           _doctorId = widget.preselectedDoctorId;
+          if (widget.preselectedSlot == null && widget.preselectedDate != null) {
+            _step = 1;
+          }
         } else if (docs.isNotEmpty) {
           _doctorId = docs.first.id;
         }
         _loadingDocs = false;
       });
-      if (_doctorId != null) await _loadSlots();
+      if (_doctorId != null) await _loadSlots(initialSlot: widget.preselectedSlot);
     } catch (_) {
       if (mounted) setState(() => _loadingDocs = false);
     }
   }
 
-  Future<void> _loadSlots() async {
+  Future<void> _loadSlots({String? initialSlot}) async {
     if (_doctorId == null) return;
     setState(() {
       _loadingSlots = true;
@@ -101,6 +111,10 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
       if (mounted) {
         setState(() {
           _slots = list;
+          if (initialSlot != null && list.any((s) => s.isAvailable && s.startTime == initialSlot)) {
+            _selectedSlot = initialSlot;
+            _step = 2;
+          }
           _loadingSlots = false;
         });
       }

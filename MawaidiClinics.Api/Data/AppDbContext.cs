@@ -20,6 +20,9 @@ public class AppDbContext : DbContext
     public DbSet<PatientAccount> PatientAccounts => Set<PatientAccount>();
     public DbSet<PatientFavorite> PatientFavorites => Set<PatientFavorite>();
     public DbSet<PatientNotification> PatientNotifications => Set<PatientNotification>();
+    public DbSet<ClinicUser> ClinicUsers => Set<ClinicUser>();
+    public DbSet<ClinicReview> ClinicReviews => Set<ClinicReview>();
+    public DbSet<ClinicTreatment> ClinicTreatments => Set<ClinicTreatment>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -60,6 +63,22 @@ public class AppDbContext : DbContext
 
         modelBuilder.Entity<PatientNotification>()
             .HasIndex(n => new { n.PatientPhone, n.IsRead, n.CreatedAt });
+
+        modelBuilder.Entity<ClinicUser>()
+            .HasIndex(u => u.UsernameOrEmail)
+            .IsUnique();
+
+        modelBuilder.Entity<ClinicUser>()
+            .HasIndex(u => new { u.ClinicId, u.IsActive });
+
+        modelBuilder.Entity<ClinicReview>()
+            .HasIndex(r => new { r.ClinicId, r.CreatedAt });
+
+        modelBuilder.Entity<ClinicReview>()
+            .HasIndex(r => new { r.DoctorId, r.CreatedAt });
+
+        modelBuilder.Entity<ClinicTreatment>()
+            .HasIndex(t => new { t.ClinicId, t.IsAvailable });
     }
 
     public static async Task SeedAsync(AppDbContext db)

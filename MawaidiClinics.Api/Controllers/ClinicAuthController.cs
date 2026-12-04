@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Text;
 using MawaidiClinics.Api.Data;
 using MawaidiClinics.Api.DTOs;
+using MawaidiClinics.Api.Models;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
@@ -22,36 +23,110 @@ public class ClinicAuthController : ControllerBase
         _config = config;
     }
 
-    [HttpPost("clinic-login")]
-    public async Task<IActionResult> ClinicLogin([FromBody] ClinicLoginRequest req, CancellationToken ct)
+    internal static async Task<(ClinicUser? User, Clinic? Clinic, string? ErrorMessage)> AuthenticateClinicUserAsync(
+        AppDbContext db,
+        string? identifier,
+        string password,
+        CancellationToken ct)
     {
-        var code = req.ClinicCode.Trim().ToUpperInvariant();
-        var clinic = await _db.Clinics
-            .FirstOrDefaultAsync(c => c.ClinicCode.ToUpper() == code && c.IsActive, ct);
+        var key = (identifier ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(password))
+            return (null, null, "يرجى إدخال اسم المستخدم أو رمز العيادة وكلمة المرور");
 
-        if (clinic == null || !BCrypt.Net.BCrypt.Verify(req.Password, clinic.PasswordHash))
+        var lower = key.ToLowerInvariant();
+        var user = await db.ClinicUsers
+            .Include(u => u.Clinic)
+            .FirstOrDefaultAsync(u => u.UsernameOrEmail.ToLower() == lower, ct);
+
+        if (user == null)
         {
-            return Unauthorized(new { message = "الرقم الخاص بالعيادة أو كلمة المرور غير صحيحة" });
+            // Backward-compatible fallback: match ClinicCode directly and auto-provision ClinicOwner if verified
+            var upper = key.ToUpperInvariant();
+            var clinicFallback = await db.Clinics
+                .FirstOrDefaultAsync(c => c.ClinicCode.ToUpper() == upper && c.IsActive, ct);
+
+            if (clinicFallback == null || !BCrypt.Net.BCrypt.Verify(password, clinicFallback.PasswordHash))
+                return (null, null, "بيانات الدخول غير صحيحة");
+
+            user = new ClinicUser
+            {
+                ClinicId = clinicFallback.Id,
+                Clinic = clinicFallback,
+                FullName = clinicFallback.NameAr,
+                UsernameOrEmail = clinicFallback.ClinicCode,
+                PasswordHash = clinicFallback.PasswordHash,
+                Role = "ClinicOwner",
+                IsActive = true
+            };
+            db.ClinicUsers.Add(user);
+            await db.SaveChangesAsync(ct);
         }
+        else
+        {
+            if (!user.IsActive)
+                return (null, null, "تم إيقاف هذا الحساب، يرجى مراجعة مدير العيادة");
+
+            if (user.Clinic == null || !user.Clinic.IsActive)
+                return (null, null, "العيادة غير مفعلة حالياً");
+
+            if (!BCrypt.Net.BCrypt.Verify(password, user.PasswordHash))
+                return (null, null, "اسم المستخدم أو كلمة المرور غير صحيحة");
+        }
+
+        return (user, user.Clinic, null);
+    }
+
+    internal static string GeneratePortalJwt(IConfiguration config, ClinicUser user, Clinic clinic)
+    {
+        var jwtKey = config["Jwt:Key"] ?? "MawaidiJordan_SuperSecret_SigningKey_2026_ChangeInProd!";
+        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey));
+        var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
 
         var claims = new[]
         {
-            new Claim(ClaimTypes.NameIdentifier, clinic.Id.ToString()),
+            new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
             new Claim("clinicId", clinic.Id.ToString()),
             new Claim("clinicCode", clinic.ClinicCode),
             new Claim("clinicNameAr", clinic.NameAr),
-            new Claim(ClaimTypes.Role, "ClinicAdmin")
+            new Claim("clinicUserId", user.Id.ToString()),
+            new Claim("fullName", user.FullName),
+            new Claim(ClaimTypes.Name, user.FullName),
+            new Claim(ClaimTypes.Role, user.Role)
         };
 
-        var tokenString = GenerateJwt(claims);
+        var token = new JwtSecurityToken(
+            issuer: "MawaidiClinics.Api",
+            audience: "MawaidiClinicPortal",
+            claims: claims,
+            expires: DateTime.UtcNow.AddHours(12),
+            signingCredentials: creds
+        );
 
-        return Ok(new ClinicLoginResponse(
-            Token: tokenString,
-            ClinicId: clinic.Id,
-            ClinicCode: clinic.ClinicCode,
-            NameAr: clinic.NameAr,
-            AutoApproveBookings: clinic.AutoApproveBookings
-        ));
+        return new JwtSecurityTokenHandler().WriteToken(token);
+    }
+
+    [HttpPost("clinic-login")]
+    public async Task<IActionResult> ClinicLogin([FromBody] PortalLoginRequest req, CancellationToken ct)
+    {
+        var identifier = !string.IsNullOrWhiteSpace(req.UsernameOrEmail) ? req.UsernameOrEmail : req.ClinicCode;
+        var (user, clinic, error) = await AuthenticateClinicUserAsync(_db, identifier, req.Password, ct);
+        if (user == null || clinic == null)
+            return Unauthorized(new { message = error ?? "بيانات الدخول غير صحيحة" });
+
+        var tokenString = GeneratePortalJwt(_config, user, clinic);
+
+        return Ok(new
+        {
+            token = tokenString,
+            clinicId = clinic.Id,
+            clinicCode = clinic.ClinicCode,
+            nameAr = clinic.NameAr,
+            autoApproveBookings = clinic.AutoApproveBookings,
+            clinicUserId = user.Id,
+            fullName = user.FullName,
+            usernameOrEmail = user.UsernameOrEmail,
+            role = user.Role
+        });
     }
 
     [HttpPost("admin-login")]
@@ -72,17 +147,6 @@ public class ClinicAuthController : ControllerBase
             new Claim(ClaimTypes.Role, "SuperAdmin")
         };
 
-        var tokenString = GenerateJwt(claims);
-
-        return Ok(new SuperAdminLoginResponse(
-            Token: tokenString,
-            Username: expectedUser,
-            Role: "SuperAdmin"
-        ));
-    }
-
-    private string GenerateJwt(IEnumerable<Claim> claims)
-    {
         var jwtKey = _config["Jwt:Key"] ?? "MawaidiJordan_SuperSecret_SigningKey_2026_ChangeInProd!";
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey));
         var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
@@ -95,6 +159,10 @@ public class ClinicAuthController : ControllerBase
             signingCredentials: creds
         );
 
-        return new JwtSecurityTokenHandler().WriteToken(token);
+        return Ok(new SuperAdminLoginResponse(
+            Token: new JwtSecurityTokenHandler().WriteToken(token),
+            Username: expectedUser,
+            Role: "SuperAdmin"
+        ));
     }
 }

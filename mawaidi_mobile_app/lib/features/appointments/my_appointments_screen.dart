@@ -21,12 +21,14 @@ class _MyAppointmentsScreenState extends State<MyAppointmentsScreen>
   final _searchCtrl = TextEditingController();
   String _sort = 'asc';
   bool _loading = false;
+  bool _editingPhone = false;
 
   @override
   void initState() {
     super.initState();
     _tabs = TabController(length: 3, vsync: this);
     _phoneCtrl.text = widget.appState.savedPhone;
+    _editingPhone = widget.appState.savedPhone.isEmpty;
   }
 
   @override
@@ -45,7 +47,12 @@ class _MyAppointmentsScreenState extends State<MyAppointmentsScreen>
       name: widget.appState.savedName,
       phone: p,
     );
-    if (mounted) setState(() => _loading = false);
+    if (mounted) {
+      setState(() {
+        _loading = false;
+        _editingPhone = false;
+      });
+    }
   }
 
   Future<void> _acceptProposal(AppointmentItem b) async {
@@ -78,7 +85,7 @@ class _MyAppointmentsScreenState extends State<MyAppointmentsScreen>
       if (tabIdx == 1 && !a.isPastOrDone) return false;
       if (tabIdx == 2 && !a.isCancelledOrRejected) return false;
       if (q.isNotEmpty) {
-        final hay = '${a.bookingReference} ${a.clinicNameAr} ${a.doctorNameAr}'.toLowerCase();
+        final hay = '${a.bookingReference} ${a.clinicNameAr} ${a.doctorNameAr} ${a.specialtyNameAr}'.toLowerCase();
         if (!hay.contains(q)) return false;
       }
       return true;
@@ -98,6 +105,10 @@ class _MyAppointmentsScreenState extends State<MyAppointmentsScreen>
       _phoneCtrl.text = widget.appState.savedPhone;
     }
 
+    final upcomingCount = _filterList(0).length;
+    final completedCount = _filterList(1).length;
+    final cancelledCount = _filterList(2).length;
+
     return Scaffold(
       appBar: AppBar(
         title: Text(AppStrings.tr(lang, 'مواعيدي', 'My Appointments')),
@@ -115,50 +126,80 @@ class _MyAppointmentsScreenState extends State<MyAppointmentsScreen>
         bottom: TabBar(
           controller: _tabs,
           labelColor: MwdColors.primary,
+          unselectedLabelColor: MwdColors.textMuted,
           indicatorColor: MwdColors.primary,
+          indicatorWeight: 2.5,
+          labelStyle: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
           tabs: [
-            Tab(text: AppStrings.tr(lang, 'القادمة', 'Upcoming')),
-            Tab(text: AppStrings.tr(lang, 'السابقة', 'Past')),
-            Tab(text: AppStrings.tr(lang, 'الملغاة', 'Cancelled')),
+            Tab(text: '${AppStrings.tr(lang, 'القادمة', 'Upcoming')} ($upcomingCount)'),
+            Tab(text: '${AppStrings.tr(lang, 'المكتملة', 'Completed')} ($completedCount)'),
+            Tab(text: '${AppStrings.tr(lang, 'الملغاة', 'Cancelled')} ($cancelledCount)'),
           ],
         ),
       ),
       body: Column(
         children: [
           Container(
-            color: MwdColors.surface,
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+            decoration: const BoxDecoration(
+              color: MwdColors.surface,
+              border: Border(bottom: BorderSide(color: MwdColors.border)),
+            ),
             child: Column(
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _phoneCtrl,
-                        keyboardType: TextInputType.phone,
-                        decoration: InputDecoration(
-                          labelText: AppStrings.tr(lang, 'رقم الهاتف (07X)', 'Phone Number (07X)'),
-                          isDense: true,
+                if (_editingPhone) ...[
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _phoneCtrl,
+                          keyboardType: TextInputType.phone,
+                          decoration: InputDecoration(
+                            labelText: AppStrings.tr(lang, 'رقم الهاتف (07X)', 'Phone Number (07X)'),
+                            isDense: true,
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton(
-                      onPressed: _lookupByPhone,
-                      style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
-                      child: Text(AppStrings.tr(lang, 'عرض', 'Load')),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _searchCtrl,
-                  onChanged: (_) => setState(() {}),
-                  decoration: InputDecoration(
-                    hintText: AppStrings.tr(lang, 'بحث بالرقم المرجعي أو العيادة أو الطبيب...', 'Filter by ref, clinic, or doctor...'),
-                    prefixIcon: const Icon(Icons.search_rounded, size: 19),
-                    isDense: true,
+                      const SizedBox(width: 8),
+                      FilledButton(
+                        onPressed: _lookupByPhone,
+                        style: FilledButton.styleFrom(minimumSize: const Size(0, 46)),
+                        child: Text(AppStrings.tr(lang, 'عرض', 'Load')),
+                      ),
+                    ],
                   ),
+                  const SizedBox(height: 8),
+                ] else if (widget.appState.savedPhone.isNotEmpty) ...[
+                  Row(
+                    children: [
+                      const Icon(Icons.phone_android_rounded, size: 15, color: MwdColors.primary),
+                      const SizedBox(width: 6),
+                      Text(
+                        '${AppStrings.tr(lang, 'الحجوزات المرتبطة بالرقم:', 'Bookings for')} ${AppStrings.ltrIsolate(widget.appState.savedPhone)}',
+                        style: const TextStyle(fontSize: 12.5, color: MwdColors.textSecondary, fontWeight: FontWeight.w600),
+                      ),
+                      const Spacer(),
+                      TextButton(
+                        onPressed: () => setState(() => _editingPhone = true),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: Text(AppStrings.tr(lang, 'تغيير الرقم', 'Change'), style: const TextStyle(fontSize: 12)),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                MwdSearchBar(
+                  controller: _searchCtrl,
+                  hintText: AppStrings.tr(lang, 'بحث بالرقم المرجعي، العيادة، أو الطبيب...', 'Search reference, clinic, or doctor...'),
+                  onChanged: (_) => setState(() {}),
+                  onClear: () {
+                    _searchCtrl.clear();
+                    setState(() {});
+                  },
                 ),
               ],
             ),
@@ -174,7 +215,13 @@ class _MyAppointmentsScreenState extends State<MyAppointmentsScreen>
                         return MwdEmptyState(
                           icon: Icons.event_note_outlined,
                           title: AppStrings.tr(lang, 'لا توجد مواعيد في هذا القسم', 'No Appointments Here'),
-                          subtitle: AppStrings.tr(lang, 'أدخل رقم هاتفك أو احجز موعداً جديداً من استكشف', 'Enter your phone number or book from Explore'),
+                          subtitle: AppStrings.tr(
+                            lang,
+                            'أدخل رقم هاتفك أو تصفح العيادات لحجز موعد جديد',
+                            'Enter your phone number or explore clinics to book a new visit',
+                          ),
+                          actionLabel: AppStrings.tr(lang, 'استكشاف العيادات', 'Explore Clinics'),
+                          onAction: () => widget.appState.setTab(1),
                         );
                       }
                       return RefreshIndicator(
@@ -187,82 +234,49 @@ class _MyAppointmentsScreenState extends State<MyAppointmentsScreen>
                             final b = rows[i];
                             final hasProposed = b.status == 8 ||
                                 (b.proposedDate != null && b.proposedDate!.isNotEmpty);
-                            return Card(
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(16),
-                                onTap: () => Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (_) => AppointmentDetailsScreen(
-                                      appState: widget.appState,
-                                      bookingReference: b.bookingReference,
-                                    ),
-                                  ),
-                                ),
-                                child: Padding(
-                                  padding: const EdgeInsets.all(15),
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Row(
-                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                        children: [
-                                          Text(
-                                            b.bookingReference,
-                                            style: const TextStyle(fontWeight: FontWeight.w800, color: MwdColors.primary),
-                                          ),
-                                          MwdStatusBadge(status: b.status, labelAr: b.statusLabelAr, lang: lang),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 8),
-                                      Text(b.clinicNameAr, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
-                                      Text(
-                                        '${b.doctorNameAr} • ${b.visitTypeLabelAr}',
-                                        style: const TextStyle(fontSize: 13, color: MwdColors.textSecondary),
-                                      ),
-                                      const SizedBox(height: 6),
-                                      Row(
-                                        children: [
-                                          const Icon(Icons.schedule_rounded, size: 15, color: MwdColors.textMuted),
-                                          const SizedBox(width: 5),
-                                          Text(
-                                            '${b.appointmentDate} • ${b.startTime}',
-                                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                                          ),
-                                        ],
-                                      ),
-                                      if (hasProposed) ...[
-                                        const SizedBox(height: 10),
-                                        Container(
-                                          width: double.infinity,
-                                          padding: const EdgeInsets.all(10),
-                                          decoration: BoxDecoration(
-                                            color: MwdColors.warnBg,
-                                            borderRadius: BorderRadius.circular(10),
-                                            border: Border.all(color: MwdColors.warnBorder),
-                                          ),
-                                          child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
-                                              Text(
-                                                AppStrings.tr(lang, 'موعد بديل مقترح من العيادة:', 'Clinic proposed alternative slot:'),
-                                                style: const TextStyle(fontWeight: FontWeight.w700, color: MwdColors.warnFg, fontSize: 12.5),
-                                              ),
-                                              Text('${b.proposedDate ?? b.appointmentDate} • ${b.proposedStartTime ?? b.startTime}'),
-                                              const SizedBox(height: 8),
-                                              FilledButton(
-                                                onPressed: () => _acceptProposal(b),
-                                                style: FilledButton.styleFrom(minimumSize: const Size(0, 36)),
-                                                child: Text(AppStrings.tr(lang, 'قبول الموعد البديل', 'Accept Proposed Slot')),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ],
-                                    ],
+                            return MwdAppointmentCard(
+                              appointment: b,
+                              lang: lang,
+                              onTap: () => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => AppointmentDetailsScreen(
+                                    appState: widget.appState,
+                                    bookingReference: b.bookingReference,
                                   ),
                                 ),
                               ),
+                              footer: hasProposed
+                                  ? Container(
+                                      width: double.infinity,
+                                      padding: const EdgeInsets.all(12),
+                                      decoration: BoxDecoration(
+                                        color: MwdColors.warnBg,
+                                        borderRadius: BorderRadius.circular(MwdRadius.md),
+                                        border: Border.all(color: MwdColors.warnBorder),
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            AppStrings.tr(lang, 'موعد بديل مقترح من العيادة:', 'Clinic proposed alternative slot:'),
+                                            style: const TextStyle(fontWeight: FontWeight.w700, color: MwdColors.warnFg, fontSize: 12.5),
+                                          ),
+                                          const SizedBox(height: 3),
+                                          Text(
+                                            AppStrings.ltrIsolate('${b.proposedDate ?? b.appointmentDate} • ${b.proposedStartTime ?? b.startTime}'),
+                                            style: const TextStyle(fontWeight: FontWeight.w800),
+                                          ),
+                                          const SizedBox(height: 8),
+                                          FilledButton(
+                                            onPressed: () => _acceptProposal(b),
+                                            style: FilledButton.styleFrom(minimumSize: const Size(0, 38)),
+                                            child: Text(AppStrings.tr(lang, 'قبول الموعد البديل', 'Accept Proposed Slot')),
+                                          ),
+                                        ],
+                                      ),
+                                    )
+                                  : null,
                             );
                           },
                         ),

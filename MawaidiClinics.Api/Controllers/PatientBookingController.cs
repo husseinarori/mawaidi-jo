@@ -173,6 +173,9 @@ public class PatientBookingController : ControllerBase
             d.TitleAr,
             d.ConsultationFeeJod,
             d.SlotDurationMinutes,
+            d.BioAr,
+            d.ExperienceYears,
+            d.PhotoUrl,
             schedules = d.Schedules
                 .OrderBy(s => s.DayOfWeek)
                 .Select(s => new DoctorScheduleDto(
@@ -193,6 +196,26 @@ public class PatientBookingController : ControllerBase
             .Select(s => new SpecialtyDto(s.Id, s.NameAr, s.NameEn, s.IconName))
             .ToList();
 
+        var reviewsCount = await _db.ClinicReviews.CountAsync(r => r.ClinicId == clinicId, ct);
+        var treatments = await _db.ClinicTreatments
+            .AsNoTracking()
+            .Where(t => t.ClinicId == clinicId && t.IsAvailable)
+            .OrderBy(t => t.CategoryAr ?? "")
+            .ThenBy(t => t.Id)
+            .Select(t => new ClinicTreatmentDto(
+                t.Id,
+                t.ClinicId,
+                t.NameAr,
+                t.NameEn,
+                t.CategoryAr,
+                t.CategoryEn,
+                t.DescriptionAr,
+                t.DescriptionEn,
+                t.PriceJod,
+                t.DurationMinutes,
+                t.IsAvailable))
+            .ToListAsync(ct);
+
         return Ok(new
         {
             summary.Id,
@@ -206,12 +229,14 @@ public class PatientBookingController : ControllerBase
             summary.GoogleMapsUrl,
             summary.Phone,
             summary.Rating,
+            reviewsCount,
             summary.IsOpenNow,
             summary.AutoApproveBookings,
             summary.DoctorsCount,
             clinic.MaxPatientsPerHour,
             specialties,
-            doctors
+            doctors,
+            treatments
         });
     }
 
@@ -229,6 +254,11 @@ public class PatientBookingController : ControllerBase
         if (doctor == null || doctor.Clinic == null)
             return NotFound(new { message = "الطبيب غير موجود" });
 
+        var doctorReviewsCount = await _db.ClinicReviews.CountAsync(r => r.DoctorId == doctorId, ct);
+        var doctorAverageRating = doctorReviewsCount > 0
+            ? Math.Round(await _db.ClinicReviews.Where(r => r.DoctorId == doctorId).AverageAsync(r => (double)r.Rating, ct), 1)
+            : (double?)null;
+
         return Ok(new
         {
             doctor.Id,
@@ -237,6 +267,7 @@ public class PatientBookingController : ControllerBase
             clinicNameEn = doctor.Clinic.NameEn,
             clinicAddressAr = doctor.Clinic.AddressAr,
             clinicPhone = doctor.Clinic.Phone,
+            clinicGoogleMapsUrl = doctor.Clinic.GoogleMapsUrl,
             governorateAr = doctor.Clinic.CityArea?.GovernorateAr ?? "",
             areaAr = doctor.Clinic.CityArea?.AreaAr ?? "",
             doctor.SpecialtyId,
@@ -246,6 +277,11 @@ public class PatientBookingController : ControllerBase
             doctor.TitleAr,
             doctor.ConsultationFeeJod,
             doctor.SlotDurationMinutes,
+            doctor.BioAr,
+            doctor.ExperienceYears,
+            doctor.PhotoUrl,
+            reviewsCount = doctorReviewsCount,
+            averageRating = doctorAverageRating,
             schedules = doctor.Schedules
                 .OrderBy(s => s.DayOfWeek)
                 .Select(s => new DoctorScheduleDto(
@@ -732,6 +768,249 @@ public class PatientBookingController : ControllerBase
         StatusLabelAr: MapStatusAr(a.Status),
         ExternalClinicAppointmentId: a.ExternalClinicAppointmentId
     );
+
+    [Microsoft.AspNetCore.Authorization.AllowAnonymous]
+    [HttpGet("clinics/{clinicId:int}/treatments")]
+    public async Task<ActionResult<List<ClinicTreatmentDto>>> GetClinicTreatments(int clinicId, CancellationToken ct)
+    {
+        var clinicExists = await _db.Clinics.AsNoTracking().AnyAsync(c => c.Id == clinicId && c.IsActive, ct);
+        if (!clinicExists)
+            return NotFound(new { message = "العيادة غير موجودة" });
+
+        var treatments = await _db.ClinicTreatments
+            .AsNoTracking()
+            .Where(t => t.ClinicId == clinicId && t.IsAvailable)
+            .OrderBy(t => t.CategoryAr ?? "")
+            .ThenBy(t => t.Id)
+            .Select(t => new ClinicTreatmentDto(
+                t.Id,
+                t.ClinicId,
+                t.NameAr,
+                t.NameEn,
+                t.CategoryAr,
+                t.CategoryEn,
+                t.DescriptionAr,
+                t.DescriptionEn,
+                t.PriceJod,
+                t.DurationMinutes,
+                t.IsAvailable))
+            .ToListAsync(ct);
+
+        return Ok(treatments);
+    }
+
+    [Microsoft.AspNetCore.Authorization.AllowAnonymous]
+    [HttpGet("clinics/{clinicId:int}/reviews")]
+    public async Task<ActionResult<ClinicReviewsSummaryDto>> GetClinicReviews(int clinicId, CancellationToken ct)
+    {
+        var clinicExists = await _db.Clinics.AsNoTracking().AnyAsync(c => c.Id == clinicId && c.IsActive, ct);
+        if (!clinicExists)
+            return NotFound(new { message = "العيادة غير موجودة" });
+
+        var summary = await BuildReviewsSummaryAsync(
+            _db.ClinicReviews
+                .AsNoTracking()
+                .Include(r => r.Doctor)
+                .Where(r => r.ClinicId == clinicId),
+            ct);
+        return Ok(summary);
+    }
+
+    [Microsoft.AspNetCore.Authorization.AllowAnonymous]
+    [HttpGet("doctors/{doctorId:int}/reviews")]
+    public async Task<ActionResult<ClinicReviewsSummaryDto>> GetDoctorReviews(int doctorId, CancellationToken ct)
+    {
+        var doctorExists = await _db.Doctors.AsNoTracking().AnyAsync(d => d.Id == doctorId && d.IsActive, ct);
+        if (!doctorExists)
+            return NotFound(new { message = "الطبيب غير موجود" });
+
+        var summary = await BuildReviewsSummaryAsync(
+            _db.ClinicReviews
+                .AsNoTracking()
+                .Include(r => r.Doctor)
+                .Where(r => r.DoctorId == doctorId),
+            ct);
+        return Ok(summary);
+    }
+
+    [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Patient")]
+    [HttpPost("clinics/{clinicId:int}/reviews")]
+    public async Task<IActionResult> UpsertClinicReview(
+        int clinicId,
+        [FromBody] UpsertReviewRequest request,
+        CancellationToken ct)
+    {
+        var patientPhone = User.FindFirst("patientPhone")?.Value?.Trim();
+        if (string.IsNullOrWhiteSpace(patientPhone))
+            return Unauthorized(new { message = "يرجى تسجيل الدخول بحساب مريض لإضافة تقييم" });
+
+        if (request.Rating is < 1 or > 5)
+            return BadRequest(new { message = "التقييم يجب أن يكون بين 1 و 5 نجوم" });
+
+        var clinic = await _db.Clinics.FirstOrDefaultAsync(c => c.Id == clinicId && c.IsActive, ct);
+        if (clinic == null)
+            return NotFound(new { message = "العيادة غير موجودة" });
+
+        Doctor? targetDoctor = null;
+        if (request.DoctorId.HasValue)
+        {
+            targetDoctor = await _db.Doctors
+                .AsNoTracking()
+                .FirstOrDefaultAsync(d => d.Id == request.DoctorId.Value && d.ClinicId == clinicId && d.IsActive, ct);
+            if (targetDoctor == null)
+                return BadRequest(new { message = "الطبيب المحدد غير تابع لهذه العيادة" });
+        }
+
+        int? patientAccountId = int.TryParse(User.FindFirst("patientId")?.Value, out var parsedId) ? parsedId : null;
+        var reviewerName = User.FindFirst(System.Security.Claims.ClaimTypes.Name)?.Value?.Trim();
+        if (patientAccountId.HasValue)
+        {
+            var account = await _db.PatientAccounts.AsNoTracking().FirstOrDefaultAsync(p => p.Id == patientAccountId.Value, ct);
+            if (account != null && !string.IsNullOrWhiteSpace(account.FullName))
+                reviewerName = account.FullName.Trim();
+        }
+        if (string.IsNullOrWhiteSpace(reviewerName))
+            reviewerName = "مراجع";
+
+        var cleanComment = string.IsNullOrWhiteSpace(request.Comment) ? null : request.Comment.Trim();
+        if (cleanComment != null && cleanComment.Length > 1000)
+            cleanComment = cleanComment[..1000];
+
+        var existing = await _db.ClinicReviews.FirstOrDefaultAsync(
+            r => r.ClinicId == clinicId && r.DoctorId == request.DoctorId && r.PatientPhone == patientPhone,
+            ct);
+
+        var isNew = existing == null;
+        if (existing == null)
+        {
+            existing = new ClinicReview
+            {
+                ClinicId = clinicId,
+                DoctorId = request.DoctorId,
+                PatientAccountId = patientAccountId,
+                ReviewerName = reviewerName,
+                PatientPhone = patientPhone,
+                Rating = request.Rating,
+                Comment = cleanComment,
+                CreatedAt = DateTime.UtcNow
+            };
+            _db.ClinicReviews.Add(existing);
+        }
+        else
+        {
+            existing.ReviewerName = reviewerName;
+            existing.PatientAccountId ??= patientAccountId;
+            existing.Rating = request.Rating;
+            existing.Comment = cleanComment;
+            existing.UpdatedAt = DateTime.UtcNow;
+        }
+
+        await _db.SaveChangesAsync(ct);
+        await RecalculateClinicRatingAsync(clinic, ct);
+
+        var dto = new ClinicReviewDto(
+            existing.Id,
+            existing.ClinicId,
+            existing.DoctorId,
+            targetDoctor?.FullNameAr,
+            existing.ReviewerName,
+            existing.Rating,
+            existing.Comment,
+            existing.CreatedAt,
+            IsOwnedByCaller: true);
+
+        return isNew
+            ? CreatedAtAction(nameof(GetClinicReviews), new { clinicId }, new { review = dto, clinicRating = clinic.Rating })
+            : Ok(new { review = dto, clinicRating = clinic.Rating });
+    }
+
+    [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Patient")]
+    [HttpDelete("reviews/{reviewId:int}")]
+    public async Task<IActionResult> DeleteReview(int reviewId, CancellationToken ct)
+    {
+        var patientPhone = User.FindFirst("patientPhone")?.Value?.Trim();
+        if (string.IsNullOrWhiteSpace(patientPhone))
+            return Unauthorized();
+
+        var review = await _db.ClinicReviews.FirstOrDefaultAsync(r => r.Id == reviewId, ct);
+        if (review == null)
+            return NotFound(new { message = "التقييم غير موجود" });
+
+        if (review.PatientPhone != patientPhone)
+            return Forbid();
+
+        var clinicId = review.ClinicId;
+        _db.ClinicReviews.Remove(review);
+        await _db.SaveChangesAsync(ct);
+
+        var clinic = await _db.Clinics.FirstOrDefaultAsync(c => c.Id == clinicId, ct);
+        if (clinic != null)
+            await RecalculateClinicRatingAsync(clinic, ct);
+
+        return Ok(new { message = "تم حذف التقييم بنجاح", reviewId });
+    }
+
+    private async Task<ClinicReviewsSummaryDto> BuildReviewsSummaryAsync(
+        IQueryable<ClinicReview> query,
+        CancellationToken ct)
+    {
+        var callerPhone = User.IsInRole("Patient") ? User.FindFirst("patientPhone")?.Value?.Trim() : null;
+        var rows = await query
+            .OrderByDescending(r => r.CreatedAt)
+            .ThenByDescending(r => r.Id)
+            .Select(r => new
+            {
+                r.Id,
+                r.ClinicId,
+                r.DoctorId,
+                DoctorNameAr = r.Doctor != null ? r.Doctor.FullNameAr : null,
+                r.ReviewerName,
+                r.PatientPhone,
+                r.Rating,
+                r.Comment,
+                r.CreatedAt
+            })
+            .ToListAsync(ct);
+
+        var total = rows.Count;
+        var avg = total == 0 ? 0.0 : Math.Round(rows.Average(r => (double)r.Rating), 1);
+        var dist = new Dictionary<int, int>
+        {
+            [5] = rows.Count(r => r.Rating == 5),
+            [4] = rows.Count(r => r.Rating == 4),
+            [3] = rows.Count(r => r.Rating == 3),
+            [2] = rows.Count(r => r.Rating == 2),
+            [1] = rows.Count(r => r.Rating == 1)
+        };
+
+        var reviews = rows.Select(r => new ClinicReviewDto(
+            r.Id,
+            r.ClinicId,
+            r.DoctorId,
+            r.DoctorNameAr,
+            r.ReviewerName,
+            r.Rating,
+            r.Comment,
+            r.CreatedAt,
+            !string.IsNullOrEmpty(callerPhone) && r.PatientPhone == callerPhone)).ToList();
+
+        return new ClinicReviewsSummaryDto(avg, total, dist, reviews);
+    }
+
+    private async Task RecalculateClinicRatingAsync(Clinic clinic, CancellationToken ct)
+    {
+        var ratings = await _db.ClinicReviews
+            .AsNoTracking()
+            .Where(r => r.ClinicId == clinic.Id)
+            .Select(r => r.Rating)
+            .ToListAsync(ct);
+
+        if (ratings.Count > 0)
+        {
+            clinic.Rating = Math.Round(ratings.Average(r => (double)r), 1);
+            await _db.SaveChangesAsync(ct);
+        }
+    }
 
     private static TimeZoneInfo GetJordanTz()
     {

@@ -60,4 +60,15 @@ class AppStrings {
     if (dayOfWeek < 0 || dayOfWeek > 6) return '';
     return lang == 'en' ? en[dayOfWeek] : ar[dayOfWeek];
   }
+
+  static String shortMonthDay(String lang, DateTime date) {
+    const enMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const arMonths = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+    if (lang == 'en') {
+      return '${enMonths[date.month - 1]} ${date.day}';
+    }
+    return '${date.day} ${arMonths[date.month - 1]}';
+  }
+
+  static int csharpDayOfWeek(DateTime d) => d.weekday % 7;
 }

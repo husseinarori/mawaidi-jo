@@ -32,7 +32,10 @@ class AppState extends ChangeNotifier {
   List<CityArea> _locations = const [];
   List<Specialty> _specialties = const [];
   List<ClinicSummary> _allClinics = const [];
+  final Map<int, ClinicDetails> _clinicDetailsCache = {};
+  List<DoctorItem> _featuredDoctors = const [];
   Set<int> _favoriteIds = {};
+  Set<int> _favoriteDoctorIds = {};
   List<ClinicSummary> _favoriteClinics = const [];
   List<AppointmentItem> _myAppointments = const [];
   List<PatientNotificationItem> _notifications = const [];
@@ -55,8 +58,23 @@ class AppState extends ChangeNotifier {
   List<CityArea> get locations => _locations;
   List<Specialty> get specialties => _specialties;
   List<ClinicSummary> get allClinics => _allClinics;
+  List<DoctorItem> get featuredDoctors => _featuredDoctors;
   Set<int> get favoriteIds => _favoriteIds;
+  Set<int> get favoriteDoctorIds => _favoriteDoctorIds;
   List<ClinicSummary> get favoriteClinics => _favoriteClinics;
+  List<DoctorItem> get favoriteDoctors =>
+      _featuredDoctors.where((d) => _favoriteDoctorIds.contains(d.id)).toList();
+
+  ClinicSummary? clinicForId(int clinicId) {
+    final cached = _clinicDetailsCache[clinicId];
+    if (cached != null) return cached;
+    for (final c in _allClinics) {
+      if (c.id == clinicId) return c;
+    }
+    return null;
+  }
+
+  ClinicDetails? cachedClinicDetails(int clinicId) => _clinicDetailsCache[clinicId];
   List<AppointmentItem> get myAppointments => _myAppointments;
   List<PatientNotificationItem> get notifications => _notifications;
   int get unreadNotificationsCount => _notifications.where((n) => !n.isRead).length;
@@ -82,6 +100,7 @@ class AppState extends ChangeNotifier {
     _savedEmail = contact.email;
     _token = await session.getToken();
     _favoriteIds = await session.getLocalFavoriteIds();
+    _favoriteDoctorIds = await session.getLocalFavoriteDoctorIds();
 
     if (isAuthenticated) {
       try {
@@ -166,7 +185,45 @@ class AppState extends ChangeNotifier {
       refreshAppointments(),
       refreshFavorites(),
       refreshNotifications(),
+      _loadFeaturedDoctors(),
     ]);
+  }
+
+  Future<void> _loadFeaturedDoctors() async {
+    if (_allClinics.isEmpty) {
+      _featuredDoctors = const [];
+      notifyListeners();
+      return;
+    }
+    final targets = _allClinics.take(6).toList();
+    final collected = <DoctorItem>[];
+    final seenDocIds = <int>{};
+    await Future.wait(targets.map((c) async {
+      try {
+        final det = await repo.getClinicDetails(c.id);
+        _clinicDetailsCache[c.id] = det;
+        for (final doc in det.doctors) {
+          if (seenDocIds.add(doc.id)) {
+            collected.add(doc);
+          }
+        }
+      } catch (_) {}
+    }));
+    _featuredDoctors = collected;
+    notifyListeners();
+  }
+
+  Future<void> toggleFavoriteDoctor(DoctorItem doctor) async {
+    if (_favoriteDoctorIds.contains(doctor.id)) {
+      _favoriteDoctorIds.remove(doctor.id);
+    } else {
+      _favoriteDoctorIds.add(doctor.id);
+    }
+    if (!_featuredDoctors.any((d) => d.id == doctor.id)) {
+      _featuredDoctors = [..._featuredDoctors, doctor];
+    }
+    await session.setLocalFavoriteDoctorIds(_favoriteDoctorIds);
+    notifyListeners();
   }
 
   Future<void> refreshAppointments({String? phoneOverride}) async {

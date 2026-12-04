@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>بوابة العيادة — مواعيدي الأردن</title>
-  <link rel="stylesheet" href="/css/mawaidi-ds.css" />
+  <link rel="stylesheet" href="/css/mawaidi-ds.css?v=20261204d" />
 </head>
 <body>
   <!-- ======================================================================
@@ -63,15 +63,15 @@
       <div class="mwd-login-card">
         <div>
           <h2 style="margin:0 0 6px;font-size:21px;font-weight:800;" data-i18n="loginTitle">تسجيل دخول العيادة</h2>
-          <p style="margin:0;font-size:13.5px;color:var(--mwd-text-muted);" data-i18n="loginSubtitle">أدخل رمز العيادة وكلمة المرور للوصول إلى لوحة التحكم</p>
+          <p style="margin:0;font-size:13.5px;color:var(--mwd-text-muted);" data-i18n="loginSubtitle">أدخل اسم المستخدم أو البريد الإلكتروني أو رمز العيادة وكلمة المرور</p>
         </div>
 
         <div id="loginMsg" class="mwd-banner hidden"></div>
 
         <form id="loginForm" onsubmit="event.preventDefault(); loginClinic();" style="display:flex;flex-direction:column;gap:14px;">
           <div class="mwd-field">
-            <label class="mwd-label" for="loginCode" data-i18n="clinicCodeLabel">رمز العيادة</label>
-            <input id="loginCode" class="mwd-input mwd-num" type="text" autocomplete="username" data-i18n-ph="clinicCodePh" placeholder="مثال: CLN-101" />
+            <label class="mwd-label" for="loginCode" data-i18n="clinicCodeLabel">اسم المستخدم / رمز العيادة</label>
+            <input id="loginCode" class="mwd-input mwd-num" type="text" autocomplete="username" data-i18n-ph="clinicCodePh" placeholder="مثال: owner@clinic.jo أو CLN-101" />
           </div>
 
           <div class="mwd-field">
@@ -115,6 +115,11 @@
         </div>
       </div>
 
+      <div class="mwd-sidebar-user">
+        <div id="sidebarUserName" class="mwd-sidebar-user-name">...</div>
+        <span id="sidebarRoleBadge" class="mwd-role-pill owner">مدير العيادة</span>
+      </div>
+
       <nav class="mwd-sidebar-nav">
         <div class="mwd-nav-group-label" data-i18n="navOverview">نظرة عامة</div>
         <button id="navDashboardBtn" type="button" class="mwd-nav-item active" onclick="switchView('dashboard')">
@@ -147,16 +152,30 @@
           </span>
         </button>
 
+        <button id="navBlockedBtn" type="button" class="mwd-nav-item" onclick="switchView('blocked')">
+          <span class="mwd-nav-item-main">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M4.93 4.93l14.14 14.14"/></svg>
+            <span class="mwd-nav-label" data-i18n="tabBlocked">المرضى المحظورون</span>
+          </span>
+        </button>
+
         <div class="mwd-nav-group-label" data-i18n="navResources">الكادر الطبي</div>
         <button id="navDoctorsBtn" type="button" class="mwd-nav-item" onclick="switchView('doctors')">
           <span class="mwd-nav-item-main">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-            <span class="mwd-nav-label" data-i18n="tabDoctors">الأطباء</span>
+            <span id="navDoctorsLabel" class="mwd-nav-label" data-i18n="tabDoctors">إدارة الأطباء وجداول الدوام</span>
           </span>
         </button>
 
-        <div class="mwd-nav-group-label" data-i18n="navConfig">الإعدادات</div>
-        <button id="navSettingsBtn" type="button" class="mwd-nav-item" onclick="switchView('settings')">
+        <div id="navConfigLabel" class="mwd-nav-group-label" data-owner-only="true" data-i18n="navConfig">الإعدادات</div>
+        <button id="navStaffBtn" type="button" class="mwd-nav-item" data-owner-only="true" onclick="switchView('staff')">
+          <span class="mwd-nav-item-main">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><path d="M20 8v6M23 11h-6"/></svg>
+            <span class="mwd-nav-label" data-i18n="tabStaff">إدارة الموظفين والصلاحيات</span>
+          </span>
+        </button>
+
+        <button id="navSettingsBtn" type="button" class="mwd-nav-item" data-owner-only="true" onclick="switchView('settings')">
           <span class="mwd-nav-item-main">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
             <span class="mwd-nav-label" data-i18n="tabSettings">إعدادات العيادة</span>
@@ -222,15 +241,21 @@
           <div class="mwd-popover-wrap">
             <button type="button" class="mwd-profile-btn" onclick="mwdToggleMenu('profilePopover', event)">
               <span id="headerProfileAvatar" class="mwd-profile-avatar">ع</span>
-              <span id="headerProfileCode" class="mwd-num">CLN</span>
+              <span id="headerUserDisplay" style="font-size:12.5px;font-weight:700;">...</span>
+              <span id="headerRoleBadge" class="mwd-badge ok" style="font-size:10.5px;padding:2px 8px;">...</span>
+              <span id="headerProfileCode" class="mwd-num" style="display:none;">CLN</span>
             </button>
-            <div id="profilePopover" class="mwd-popover" style="width:260px;">
-              <div class="mwd-popover-head" style="flex-direction:column;align-items:flex-start;gap:4px;">
-                <div id="profileClinicName" style="font-size:13.5px;font-weight:800;">...</div>
+            <div id="profilePopover" class="mwd-popover" style="width:270px;">
+              <div class="mwd-popover-head" style="flex-direction:column;align-items:flex-start;gap:5px;">
+                <div id="profileUserName" style="font-size:13.5px;font-weight:800;">...</div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                  <span id="profileRoleBadge" class="mwd-badge ok">...</span>
+                  <span id="profileClinicName" style="font-size:12px;color:var(--mwd-text-muted);">...</span>
+                </div>
                 <div id="profileAutoChip" class="mwd-badge neutral">...</div>
               </div>
               <div class="mwd-popover-list">
-                <button type="button" class="mwd-popover-item" onclick="closePopovers();switchView('settings');">
+                <button id="profileSettingsBtn" type="button" class="mwd-popover-item" data-owner-only="true" onclick="closePopovers();switchView('settings');">
                   <strong data-i18n="tabSettings">إعدادات العيادة</strong>
                 </button>
                 <button type="button" class="mwd-popover-item" style="color:var(--mwd-bad-fg);" onclick="closePopovers();logout();">
@@ -543,16 +568,19 @@
         </section>
 
         <!-- ================================================================
-             VIEW 4: DOCTORS DIRECTORY (REAL BACKEND DATA)
+             VIEW 4: DOCTORS & SCHEDULES MANAGEMENT (RBAC SCOPED)
              ================================================================ -->
         <section id="doctorsView" class="mwd-view hidden">
           <div class="mwd-card">
             <div class="mwd-card-header">
               <div>
-                <h2 class="mwd-card-title" data-i18n="tabDoctors">الأطباء</h2>
-                <p class="mwd-card-subtitle" data-i18n="subDoctors">الأطباء المفعّلون، التخصصات، رسوم الكشف وأوقات الدوام</p>
+                <h2 id="doctorsViewTitle" class="mwd-card-title" data-i18n="tabDoctors">إدارة الأطباء وجداول الدوام</h2>
+                <p id="doctorsViewSubtitle" class="mwd-card-subtitle" data-i18n="subDoctors">إضافة الأطباء، تعديل البيانات، تفعيل/تعطيل، وإدارة جدول الدوام الأسبوعي والإجازات</p>
               </div>
-              <button type="button" class="mwd-btn mwd-btn-secondary mwd-btn-sm" onclick="loadDoctorsForManual(currentClinicId)" data-i18n="refreshBtn">تحديث</button>
+              <div class="mwd-actions">
+                <button id="addDoctorBtn" type="button" class="mwd-btn mwd-btn-primary mwd-btn-sm" data-owner-only="true" onclick="openAddDoctorModal()" data-i18n="addDoctorBtn">+ إضافة طبيب جديد</button>
+                <button type="button" class="mwd-btn mwd-btn-secondary mwd-btn-sm" onclick="loadDoctorsForManual(currentClinicId)" data-i18n="refreshBtn">تحديث</button>
+              </div>
             </div>
             <div id="doctorsDirectoryBody" class="mwd-card-body mwd-form-grid"></div>
           </div>
@@ -648,6 +676,124 @@
                 <button id="saveSettingsBtn" type="button" class="mwd-btn mwd-btn-primary" onclick="saveSettings()">
                   <span data-i18n="settingsSave">حفظ الإعدادات</span>
                 </button>
+              </div>
+            </div>
+          </div>
+        </section>
+        <!-- ================================================================
+             VIEW 7: STAFF MANAGEMENT (CLINIC OWNER ONLY)
+             ================================================================ -->
+        <section id="staffView" class="mwd-view hidden">
+          <div style="display:flex;flex-direction:column;gap:18px;">
+            <div class="mwd-card">
+              <div class="mwd-card-header">
+                <div>
+                  <h2 class="mwd-card-title" data-i18n="addStaffTitle">إضافة موظف / سكرتيرة جديدة</h2>
+                  <p class="mwd-card-subtitle" data-i18n="subStaff">إنشاء حسابات السكرتيرة / الاستقبال وإدارة صلاحيات الوصول وتفعيل الحسابات</p>
+                </div>
+              </div>
+              <div class="mwd-card-body" style="display:flex;flex-direction:column;gap:14px;">
+                <div class="mwd-form-grid">
+                  <div class="mwd-field">
+                    <label class="mwd-label" for="staffFullName" data-i18n="staffFullNameLabel">الاسم الكامل *</label>
+                    <input id="staffFullName" class="mwd-input" type="text" data-i18n-ph="staffFullNamePh" placeholder="مثال: سارة محمود (استقبال)" />
+                  </div>
+                  <div class="mwd-field">
+                    <label class="mwd-label" for="staffUsername" data-i18n="staffUsernameLabel">اسم المستخدم أو البريد الإلكتروني *</label>
+                    <input id="staffUsername" class="mwd-input mwd-num" type="text" data-i18n-ph="staffUsernamePh" placeholder="مثال: reception1@clinic.jo" />
+                  </div>
+                  <div class="mwd-field">
+                    <label class="mwd-label" for="staffPassword" data-i18n="staffPasswordLabel">كلمة المرور *</label>
+                    <input id="staffPassword" class="mwd-input" type="password" data-i18n-ph="staffPasswordPh" placeholder="6 أحرف على الأقل" />
+                  </div>
+                  <div class="mwd-field">
+                    <label class="mwd-label" for="staffRole" data-i18n="staffRoleLabel">الدور الوظيفي</label>
+                    <select id="staffRole" class="mwd-select">
+                      <option value="Receptionist" data-i18n="roleRecOption">سكرتير (إدارة المواعيد فقط)</option>
+                      <option value="ClinicOwner" data-i18n="roleOwnerOption">مدير عيادة</option>
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <button id="createStaffBtn" type="button" class="mwd-btn mwd-btn-primary" onclick="createStaffUser()" data-i18n="createStaffBtn">إنشاء الحساب</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="mwd-card">
+              <div class="mwd-card-header">
+                <div>
+                  <h2 class="mwd-card-title" data-i18n="staffListTitle">قائمة حسابات العيادة</h2>
+                </div>
+                <button type="button" class="mwd-btn mwd-btn-secondary mwd-btn-sm" onclick="loadStaffList()" data-i18n="refreshBtn">تحديث</button>
+              </div>
+              <div class="mwd-table-wrap">
+                <table class="mwd-table">
+                  <thead>
+                    <tr>
+                      <th data-i18n="thFullName">الاسم</th>
+                      <th data-i18n="thUsername">اسم المستخدم / البريد</th>
+                      <th data-i18n="thRole">الصلاحية</th>
+                      <th data-i18n="thStatus">الحالة</th>
+                      <th data-i18n="thCreatedAt">تاريخ الإنشاء</th>
+                      <th data-i18n="thActions">الإجراءات</th>
+                    </tr>
+                  </thead>
+                  <tbody id="staffTableBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             VIEW 8: BLOCKED PATIENTS (BOTH ROLES)
+             ================================================================ -->
+        <section id="blockedView" class="mwd-view hidden">
+          <div style="display:flex;flex-direction:column;gap:18px;">
+            <div class="mwd-card">
+              <div class="mwd-card-header">
+                <div>
+                  <h2 class="mwd-card-title" data-i18n="blockPhoneTitle">حظر رقم هاتف مريض</h2>
+                  <p class="mwd-card-subtitle" data-i18n="subBlocked">إدارة قائمة أرقام الهواتف المحظورة من الحجز في العيادة</p>
+                </div>
+              </div>
+              <div class="mwd-card-body" style="display:flex;flex-direction:column;gap:14px;">
+                <div class="mwd-form-grid">
+                  <div class="mwd-field">
+                    <label class="mwd-label" for="blockPatientPhone" data-i18n="blockPhoneLabel">رقم الهاتف *</label>
+                    <input id="blockPatientPhone" class="mwd-input mwd-num" type="text" placeholder="0790000000" />
+                  </div>
+                  <div class="mwd-field" style="grid-column:span 2;">
+                    <label class="mwd-label" for="blockReasonAr" data-i18n="blockReasonLabel">سبب الحظر (اختياري)</label>
+                    <input id="blockReasonAr" class="mwd-input" type="text" data-i18n-ph="blockReasonPh" placeholder="مثال: تكرار عدم الحضور دون اعتذار" />
+                  </div>
+                </div>
+                <div>
+                  <button id="blockPhoneSubmitBtn" type="button" class="mwd-btn mwd-btn-bad" onclick="blockPatientPhone()" data-i18n="blockBtn">حظر الرقم</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="mwd-card">
+              <div class="mwd-card-header">
+                <div>
+                  <h2 class="mwd-card-title" data-i18n="blockedListTitle">قائمة الأرقام المحظورة</h2>
+                </div>
+                <button type="button" class="mwd-btn mwd-btn-secondary mwd-btn-sm" onclick="loadBlockedPatients()" data-i18n="refreshBtn">تحديث</button>
+              </div>
+              <div class="mwd-table-wrap">
+                <table class="mwd-table">
+                  <thead>
+                    <tr>
+                      <th data-i18n="manualPhone">رقم الهاتف</th>
+                      <th data-i18n="blockReasonLabel">سبب الحظر</th>
+                      <th data-i18n="thCreatedAt">تاريخ الإضافة</th>
+                      <th data-i18n="thActions">الإجراءات</th>
+                    </tr>
+                  </thead>
+                  <tbody id="blockedTableBody"></tbody>
+                </table>
               </div>
             </div>
           </div>
@@ -772,7 +918,138 @@
     </div>
   </div>
 
-  <script src="/js/mawaidi-ui.js"></script>
-  <script src="/js/clinic-portal-app.js"></script>
+  <!-- ======================================================================
+       MODALS: ADD/EDIT DOCTOR & SCHEDULE/LEAVES (CLINIC OWNER)
+       ====================================================================== -->
+  <div id="doctorModal" class="mwd-modal-backdrop" onclick="if(event.target===this) closeDoctorModal();">
+    <div class="mwd-modal mwd-modal-md">
+      <div class="mwd-modal-header">
+        <h3 id="doctorModalTitle" class="mwd-modal-title" data-i18n="docModalAddTitle">إضافة طبيب جديد للعيادة</h3>
+        <button type="button" class="mwd-btn mwd-btn-ghost mwd-btn-icon" onclick="closeDoctorModal()">&times;</button>
+      </div>
+      <div class="mwd-modal-body">
+        <input type="hidden" id="docModalId" />
+        <div class="mwd-form-grid">
+          <div class="mwd-field">
+            <label class="mwd-label" for="docFullNameAr" data-i18n="docNameLabel">اسم الطبيب بالكامل *</label>
+            <input id="docFullNameAr" class="mwd-input" type="text" data-i18n-ph="docNamePh" placeholder="مثال: د. أحمد خالد العمري" />
+          </div>
+          <div class="mwd-field">
+            <label class="mwd-label" for="docTitleAr" data-i18n="docTitleLabel">اللقب الطبي / الوصف المختصر</label>
+            <input id="docTitleAr" class="mwd-input" type="text" data-i18n-ph="docTitlePh" placeholder="مثال: استشاري أمراض القلب والشرايين" />
+          </div>
+          <div class="mwd-field">
+            <label class="mwd-label" for="docSpecialtyId" data-i18n="docSpecialtyLabel">التخصص الطبي *</label>
+            <select id="docSpecialtyId" class="mwd-select"></select>
+          </div>
+          <div class="mwd-field">
+            <label class="mwd-label" for="docFeeJod" data-i18n="docFeeLabel">سعر الكشفية (د.أ) *</label>
+            <input id="docFeeJod" class="mwd-input mwd-num" type="number" min="0" step="1" value="25" />
+          </div>
+          <div class="mwd-field">
+            <label class="mwd-label" for="docSlotDuration" data-i18n="docDurationLabel">مدة الموعد (دقيقة) *</label>
+            <select id="docSlotDuration" class="mwd-select mwd-num">
+              <option value="15">15</option>
+              <option value="20">20</option>
+              <option value="30" selected>30</option>
+              <option value="45">45</option>
+              <option value="60">60</option>
+            </select>
+          </div>
+          <div class="mwd-field">
+            <label class="mwd-label" for="docExperienceYears" data-i18n="docExpLabel">سنوات الخبرة</label>
+            <input id="docExperienceYears" class="mwd-input mwd-num" type="number" min="0" max="70" value="5" />
+          </div>
+        </div>
+        <div class="mwd-field">
+          <label class="mwd-label" data-i18n="docPhotoLabel">الصورة الشخصية للطبيب (اختياري)</label>
+          <input id="docPhotoUrl" type="hidden" />
+          <input id="docPhotoFile" type="file" accept="image/*" style="display:none;" onchange="handleDoctorPhotoSelected(this)" />
+          <div class="mwd-photo-picker">
+            <div id="docPhotoPreview" class="mwd-photo-preview">د</div>
+            <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:6px;">
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                <button id="docPhotoPickBtn" type="button" class="mwd-btn mwd-btn-secondary mwd-btn-sm" onclick="document.getElementById('docPhotoFile').click()" data-i18n="docPhotoPickBtn">اختيار / التقاط صورة من الهاتف</button>
+                <button id="docPhotoClearBtn" type="button" class="mwd-btn mwd-btn-ghost mwd-btn-sm hidden" onclick="clearDoctorPhoto()" data-i18n="docPhotoRemoveBtn">إزالة الصورة</button>
+              </div>
+              <div id="docPhotoStatus" style="font-size:12px;color:var(--mwd-text-muted);" data-i18n="docPhotoHint">JPG, PNG, WEBP — الحد الأقصى 5 ميجابايت</div>
+            </div>
+          </div>
+        </div>
+        <div class="mwd-field">
+          <label class="mwd-label" for="docBioAr" data-i18n="docBioLabel">نبذة تعريفية للطبيب</label>
+          <textarea id="docBioAr" class="mwd-textarea" rows="3" data-i18n-ph="docBioPh" placeholder="نبذة موجزة تظهر للمرضى في التطبيق..."></textarea>
+        </div>
+        <label class="mwd-switch-row" for="docIsActive">
+          <div>
+            <div style="font-weight:700;font-size:13.5px;" data-i18n="docActiveLabel">حالة الطبيب (نشط ومتاح للحجز)</div>
+            <div style="font-size:12px;color:var(--mwd-text-muted);" data-i18n="docActiveHint">عند التعطيل لن يظهر الطبيب للمرضى للحجز</div>
+          </div>
+          <input id="docIsActive" type="checkbox" checked />
+        </label>
+      </div>
+      <div class="mwd-modal-footer">
+        <button type="button" class="mwd-btn mwd-btn-secondary" onclick="closeDoctorModal()" data-i18n="proposeCancel">إلغاء</button>
+        <button id="saveDoctorBtn" type="button" class="mwd-btn mwd-btn-primary" onclick="submitDoctorModal()" data-i18n="saveDoctorBtn">حفظ الطبيب</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="doctorScheduleModal" class="mwd-modal-backdrop" onclick="if(event.target===this) closeScheduleLeavesModal();">
+    <div class="mwd-modal mwd-modal-lg">
+      <div class="mwd-modal-header">
+        <div>
+          <h3 class="mwd-modal-title" data-i18n="schedModalTitle">إدارة جدول الدوام والإجازات</h3>
+          <div id="schedDoctorSubtitle" style="font-size:12.5px;color:var(--mwd-text-muted);margin-top:2px;"></div>
+        </div>
+        <button type="button" class="mwd-btn mwd-btn-ghost mwd-btn-icon" onclick="closeScheduleLeavesModal()">&times;</button>
+      </div>
+      <div class="mwd-modal-body" style="gap:20px;">
+        <input type="hidden" id="schedDoctorId" />
+
+        <div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap;">
+            <strong style="font-size:14.5px;" data-i18n="weeklyScheduleTitle">جدول العمل الأسبوعي (7 أيام)</strong>
+            <button id="saveScheduleBtn" type="button" class="mwd-btn mwd-btn-primary mwd-btn-sm" onclick="saveDoctorSchedules()" data-i18n="saveScheduleBtn">حفظ جدول الدوام</button>
+          </div>
+          <div id="schedWeeklyGrid" class="mwd-sched-grid"></div>
+        </div>
+
+        <hr style="border:none;border-top:1px solid var(--mwd-border);margin:0;" />
+
+        <div>
+          <strong style="display:block;font-size:14.5px;margin-bottom:10px;" data-i18n="leavesSectionTitle">أيام الإجازات والتعطيل</strong>
+          <div class="mwd-form-grid" style="margin-bottom:12px;">
+            <div class="mwd-field">
+              <label class="mwd-label" for="leaveDateInput" data-i18n="leaveDateLabel">تاريخ الإجازة *</label>
+              <input id="leaveDateInput" class="mwd-input" type="date" />
+            </div>
+            <div class="mwd-field">
+              <label class="mwd-label" for="leaveStartInput" data-i18n="leaveStartOpt">من الساعة (اختياري)</label>
+              <input id="leaveStartInput" class="mwd-input mwd-num" type="time" />
+            </div>
+            <div class="mwd-field">
+              <label class="mwd-label" for="leaveEndInput" data-i18n="leaveEndOpt">إلى الساعة (اختياري)</label>
+              <input id="leaveEndInput" class="mwd-input mwd-num" type="time" />
+            </div>
+            <div class="mwd-field">
+              <label class="mwd-label" for="leaveReasonInput" data-i18n="leaveReasonLabel">سبب الإجازة</label>
+              <input id="leaveReasonInput" class="mwd-input" type="text" data-i18n-ph="leaveReasonPh" placeholder="مثال: إجازة سنوية / مؤتمر طبي" />
+            </div>
+          </div>
+          <div style="margin-bottom:12px;">
+            <button id="addLeaveBtn" type="button" class="mwd-btn mwd-btn-warn mwd-btn-sm" onclick="addDoctorLeave()" data-i18n="addLeaveBtn">+ إضافة إجازة</button>
+          </div>
+          <div id="docLeavesList" class="mwd-leave-list"></div>
+        </div>
+      </div>
+      <div class="mwd-modal-footer">
+        <button type="button" class="mwd-btn mwd-btn-secondary" onclick="closeScheduleLeavesModal()" data-i18n="proposeCancel">إلغاء</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/js/mawaidi-ui.js?v=20261204d"></script>
+  <script src="/js/clinic-portal-app.js?v=20261204d"></script>
 </body>
 </html>

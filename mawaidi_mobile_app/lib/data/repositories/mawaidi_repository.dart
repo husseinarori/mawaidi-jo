@@ -189,4 +189,44 @@ class MawaidiRepository {
 
   Future<void> markAllNotificationsRead() =>
       api.patch('/patient/notifications/read-all', auth: true);
+
+  Future<List<ClinicTreatmentItem>> getClinicTreatments(int clinicId) async {
+    final data = await api.get('/clinics/$clinicId/treatments');
+    if (data is! List) return const [];
+    return data.whereType<Map<String, dynamic>>().map(ClinicTreatmentItem.fromJson).toList();
+  }
+
+  Future<ReviewsSummary> getClinicReviews(int clinicId) async {
+    final data = await api.get('/clinics/$clinicId/reviews', auth: true);
+    return ReviewsSummary.fromJson(data as Map<String, dynamic>);
+  }
+
+  Future<ReviewsSummary> getDoctorReviews(int doctorId) async {
+    final data = await api.get('/doctors/$doctorId/reviews', auth: true);
+    return ReviewsSummary.fromJson(data as Map<String, dynamic>);
+  }
+
+  Future<({ClinicReviewItem review, double? clinicRating})> submitReview({
+    required int clinicId,
+    required int rating,
+    String? comment,
+    int? doctorId,
+  }) async {
+    final data = await api.post(
+      '/clinics/$clinicId/reviews',
+      auth: true,
+      body: {
+        'rating': rating,
+        'comment': (comment ?? '').trim().isEmpty ? null : comment!.trim(),
+        if (doctorId != null) 'doctorId': doctorId,
+      },
+    ) as Map<String, dynamic>;
+    return (
+      review: ClinicReviewItem.fromJson(data['review'] as Map<String, dynamic>),
+      clinicRating: JsonHelper.nullableDbl(data, ['clinicRating', 'ClinicRating']),
+    );
+  }
+
+  Future<void> deleteReview(int reviewId) =>
+      api.delete('/reviews/$reviewId', auth: true);
 }

@@ -139,6 +139,17 @@ public class SuperAdminController : ControllerBase
         _db.Clinics.Add(clinic);
         await _db.SaveChangesAsync(ct);
 
+        _db.ClinicUsers.Add(new ClinicUser
+        {
+            ClinicId = clinic.Id,
+            FullName = clinic.NameAr,
+            UsernameOrEmail = clinic.ClinicCode,
+            PasswordHash = clinic.PasswordHash,
+            Role = "ClinicOwner",
+            IsActive = true
+        });
+        await _db.SaveChangesAsync(ct);
+
         return Ok(new
         {
             clinic.Id,
@@ -181,6 +192,18 @@ public class SuperAdminController : ControllerBase
             return NotFound(new { message = "العيادة غير موجودة" });
 
         clinic.IsActive = !clinic.IsActive;
+        if (clinic.IsActive)
+        {
+            var hasActiveOwner = await _db.ClinicUsers.AnyAsync(u => u.ClinicId == clinic.Id && u.Role == "ClinicOwner" && u.IsActive, ct);
+            if (!hasActiveOwner)
+            {
+                var primaryOwnerToEnable = await _db.ClinicUsers
+                    .OrderBy(u => u.Id)
+                    .FirstOrDefaultAsync(u => u.ClinicId == clinic.Id && u.Role == "ClinicOwner", ct);
+                if (primaryOwnerToEnable != null)
+                    primaryOwnerToEnable.IsActive = true;
+            }
+        }
         await _db.SaveChangesAsync(ct);
 
         return Ok(new { clinic.Id, clinic.IsActive });
@@ -195,6 +218,27 @@ public class SuperAdminController : ControllerBase
 
         var newPassword = $"Mwd@{RandomNumberGenerator.GetInt32(100000, 999999)}";
         clinic.PasswordHash = BCrypt.Net.BCrypt.HashPassword(newPassword);
+
+        var primaryOwner = await _db.ClinicUsers
+            .FirstOrDefaultAsync(u => u.ClinicId == clinic.Id && u.Role == "ClinicOwner", ct);
+        if (primaryOwner != null)
+        {
+            primaryOwner.PasswordHash = clinic.PasswordHash;
+            primaryOwner.IsActive = clinic.IsActive;
+        }
+        else
+        {
+            _db.ClinicUsers.Add(new ClinicUser
+            {
+                ClinicId = clinic.Id,
+                FullName = clinic.NameAr,
+                UsernameOrEmail = clinic.ClinicCode,
+                PasswordHash = clinic.PasswordHash,
+                Role = "ClinicOwner",
+                IsActive = clinic.IsActive
+            });
+        }
+
         await _db.SaveChangesAsync(ct);
 
         return Ok(new ResetClinicCredentialsResponse(

@@ -7,8 +7,12 @@ const API_ROOT = (window.location.protocol === "file:" ? "http://localhost:5190"
 
 let allAppointments = [];
 let portalDoctors = [];
+let portalSpecialties = [];
+let portalStaff = [];
+let portalBlockedPatients = [];
 let dashboardData = null;
 let currentClinicId = null;
+let currentClinicUser = null;
 let currentView = "dashboard";
 let portalSyncTimer = null;
 let isSyncingPortal = false;
@@ -35,6 +39,98 @@ let calCursorDate = formatLocalIso(new Date());
 function getToken() { return sessionStorage.getItem("mwd_clinic_token") || ""; }
 function setToken(t) { sessionStorage.setItem("mwd_clinic_token", t); }
 
+function getStoredUser() {
+  if (currentClinicUser) return currentClinicUser;
+  try {
+    const raw = sessionStorage.getItem("mwd_clinic_user");
+    if (raw) {
+      currentClinicUser = JSON.parse(raw);
+      return currentClinicUser;
+    }
+  } catch (_) {}
+  const p = decodeJwtPayload();
+  if (p) {
+    currentClinicUser = {
+      id: Number(p.clinicUserId || 0),
+      fullName: p.fullName || p.clinicNameAr || p.clinicCode || "Clinic User",
+      usernameOrEmail: p.name || "",
+      role: p["http://schemas.microsoft.com/ws/2008/06/identity/claims/role"] || p.role || "ClinicOwner"
+    };
+  }
+  return currentClinicUser;
+}
+
+function setStoredUser(user) {
+  currentClinicUser = user || null;
+  if (user) {
+    sessionStorage.setItem("mwd_clinic_user", JSON.stringify(user));
+  } else {
+    sessionStorage.removeItem("mwd_clinic_user");
+  }
+}
+
+function decodeJwtPayload() {
+  const tok = getToken();
+  if (!tok || tok.split(".").length !== 3) return null;
+  try {
+    return JSON.parse(atob(tok.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+  } catch (_) {
+    return null;
+  }
+}
+
+function isClinicOwner() {
+  const u = getStoredUser();
+  const role = String(u?.role || "");
+  return role === "ClinicOwner" || role === "ClinicAdmin";
+}
+
+function getRoleLabel(roleOverride = null) {
+  const u = getStoredUser();
+  const role = String(roleOverride || u?.role || "ClinicOwner");
+  return role === "Receptionist" ? MawaidiUI.t("roleReceptionist") : MawaidiUI.t("roleOwner");
+}
+
+function applyRoleVisibility() {
+  const owner = isClinicOwner();
+  document.querySelectorAll('[data-owner-only="true"]:not(.mwd-view)').forEach(el => {
+    el.classList.toggle("hidden", !owner);
+  });
+
+  const navDocsLabel = document.getElementById("navDoctorsLabel");
+  const docsTitle = document.getElementById("doctorsViewTitle");
+  const docsSub = document.getElementById("doctorsViewSubtitle");
+  if (navDocsLabel) navDocsLabel.textContent = MawaidiUI.t(owner ? "tabDoctors" : "tabDoctorsReadOnly");
+  if (docsTitle) docsTitle.textContent = MawaidiUI.t(owner ? "tabDoctors" : "tabDoctorsReadOnly");
+  if (docsSub) docsSub.textContent = MawaidiUI.t(owner ? "subDoctors" : "subDoctorsReadOnly");
+
+  const u = getStoredUser();
+  const fullName = u?.fullName || dashboardData?.clinicNameAr || "Clinic User";
+  const isRec = String(u?.role || "") === "Receptionist";
+  const roleText = getRoleLabel();
+
+  const el = id => document.getElementById(id);
+  if (el("sidebarUserName")) el("sidebarUserName").textContent = fullName;
+  if (el("sidebarRoleBadge")) {
+    el("sidebarRoleBadge").textContent = roleText;
+    el("sidebarRoleBadge").className = `mwd-role-pill ${isRec ? "receptionist" : "owner"}`;
+  }
+  if (el("headerUserDisplay")) el("headerUserDisplay").textContent = fullName;
+  if (el("headerRoleBadge")) {
+    el("headerRoleBadge").textContent = roleText;
+    el("headerRoleBadge").className = `mwd-badge ${isRec ? "info" : "ok"}`;
+  }
+  if (el("profileUserName")) el("profileUserName").textContent = fullName;
+  if (el("profileRoleBadge")) {
+    el("profileRoleBadge").textContent = roleText;
+    el("profileRoleBadge").className = `mwd-badge ${isRec ? "info" : "ok"}`;
+  }
+
+  if (!owner && (currentView === "staff" || currentView === "settings")) {
+    switchView("dashboard");
+  }
+}
+
 function authHeaders() {
   return {
     "Content-Type": "application/json",
@@ -55,11 +151,14 @@ function applyTranslations() {
   });
   updateHeaderTitle();
   updateAutoApproveChip();
+  if (getToken()) applyRoleVisibility();
   if (getToken() && hasLoadedOnce) {
     renderDashboard();
     renderAppointments();
     renderCalendar();
     renderDoctorsDirectory();
+    renderStaffList();
+    renderBlockedPatients();
     if (activeDrawerApptId) openDetailsDrawer(activeDrawerApptId, true);
   }
 }
@@ -118,11 +217,14 @@ document.addEventListener("click", (e) => {
 });
 
 function updateHeaderTitle() {
+  const owner = isClinicOwner();
   const map = {
     dashboard: "tabDashboard",
     appts: "tabAppts",
     calendar: "tabCalendar",
-    doctors: "tabDoctors",
+    doctors: owner ? "tabDoctors" : "tabDoctorsReadOnly",
+    staff: "tabStaff",
+    blocked: "tabBlocked",
     manual: "tabManual",
     settings: "tabSettings"
   };
@@ -144,8 +246,12 @@ function updateAutoApproveChip() {
 }
 
 function switchView(view) {
+  if (!isClinicOwner() && (view === "staff" || view === "settings")) {
+    MawaidiUI.toast(MawaidiUI.t("accessDeniedToast"), "err");
+    view = "dashboard";
+  }
   currentView = view;
-  const views = ["dashboard", "appts", "calendar", "doctors", "manual", "settings"];
+  const views = ["dashboard", "appts", "calendar", "doctors", "staff", "blocked", "manual", "settings"];
   views.forEach(v => {
     const viewEl = document.getElementById(v + "View");
     if (viewEl) viewEl.classList.toggle("hidden", v !== view);
@@ -156,6 +262,8 @@ function switchView(view) {
   closeMobileSidebar();
   if (view === "calendar") renderCalendar();
   if (view === "doctors") renderDoctorsDirectory();
+  if (view === "staff") loadStaffList();
+  if (view === "blocked") loadBlockedPatients();
 }
 
 function jumpToSearch(query) {
@@ -178,9 +286,9 @@ function filterPendingAndOpen() {
    ========================================================================== */
 async function loginClinic() {
   clearBanner("loginMsg");
-  const clinicCode = document.getElementById("loginCode").value.trim();
+  const loginIdentifier = document.getElementById("loginCode").value.trim();
   const password = document.getElementById("loginPassword").value;
-  if (!clinicCode || !password) {
+  if (!loginIdentifier || !password) {
     return showBanner("loginMsg", MawaidiUI.t("loginRequiredErr"), "err");
   }
 
@@ -189,10 +297,14 @@ async function loginClinic() {
   btn.querySelector("span").textContent = MawaidiUI.t("loggingIn");
 
   try {
-    const res = await fetch(`${API_ROOT}/auth/clinic-login`, {
+    const res = await fetch(`${API_ROOT}/portal/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ clinicCode, password })
+      body: JSON.stringify({
+        usernameOrEmail: loginIdentifier,
+        clinicCode: loginIdentifier,
+        password
+      })
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -201,8 +313,15 @@ async function loginClinic() {
 
     const token = data.token || data.Token || "";
     setToken(token);
+    setStoredUser({
+      id: data.clinicUserId || data.ClinicUserId || 0,
+      fullName: data.fullName || data.FullName || data.nameAr || loginIdentifier,
+      usernameOrEmail: data.usernameOrEmail || data.UsernameOrEmail || loginIdentifier,
+      role: data.role || data.Role || "ClinicOwner"
+    });
     currentClinicId = data.clinicId || data.ClinicId;
-    setClinicMeta(data.nameAr || data.NameAr || clinicCode, data.clinicCode || clinicCode);
+    setClinicMeta(data.nameAr || data.NameAr || loginIdentifier, data.clinicCode || data.ClinicCode || "");
+    applyRoleVisibility();
     enterPortal();
   } catch (err) {
     showBanner("loginMsg", MawaidiUI.t("errorDesc"), "err");
@@ -214,11 +333,13 @@ async function loginClinic() {
 
 function setClinicMeta(name, code) {
   const safeName = name || "Clinic";
-  const initial = safeName.trim().charAt(0) || "م";
+  const u = getStoredUser();
+  const initialSource = (u?.fullName || safeName).trim();
+  const initial = initialSource.charAt(0) || "م";
   const el = id => document.getElementById(id);
   if (el("sidebarClinicName")) el("sidebarClinicName").textContent = safeName;
   if (el("sidebarClinicCode")) el("sidebarClinicCode").textContent = code || "";
-  if (el("clinicAvatar")) el("clinicAvatar").textContent = initial;
+  if (el("clinicAvatar")) el("clinicAvatar").textContent = safeName.trim().charAt(0) || "م";
   if (el("headerProfileAvatar")) el("headerProfileAvatar").textContent = initial;
   if (el("headerProfileCode")) el("headerProfileCode").textContent = code || "CLN";
   if (el("profileClinicName")) el("profileClinicName").textContent = safeName;
@@ -226,12 +347,18 @@ function setClinicMeta(name, code) {
 
 function logout() {
   sessionStorage.removeItem("mwd_clinic_token");
+  setStoredUser(null);
   if (portalSyncTimer) clearInterval(portalSyncTimer);
   hasLoadedOnce = false;
   allAppointments = [];
   portalDoctors = [];
+  portalStaff = [];
+  portalBlockedPatients = [];
   dashboardData = null;
+  currentClinicId = null;
   closeDetailsDrawer();
+  closeDoctorModal();
+  closeScheduleLeavesModal();
   document.getElementById("portalSection").classList.add("hidden");
   document.getElementById("loginSection").classList.remove("hidden");
 }
@@ -242,8 +369,11 @@ function enterPortal() {
   const tomorrow = formatLocalIso(new Date(Date.now() + 86400000));
   if (!document.getElementById("manualDate").value) document.getElementById("manualDate").value = tomorrow;
   if (!document.getElementById("propDate").value) document.getElementById("propDate").value = tomorrow;
+  if (!document.getElementById("leaveDateInput").value) document.getElementById("leaveDateInput").value = tomorrow;
+  applyRoleVisibility();
   switchView(currentView || "dashboard");
   loadPortalData(false, true);
+  if (isClinicOwner()) loadSpecialties();
   loadDoctorsForManual();
   startPortalAutoSync();
 }
@@ -282,10 +412,19 @@ async function loadPortalData(silent = false, showSkeleton = false) {
     dashboardData = await dashRes.json();
     allAppointments = await apptsRes.json();
     currentClinicId = dashboardData.clinicId;
+    if (dashboardData.currentUser) {
+      setStoredUser({
+        id: dashboardData.currentUser.id,
+        fullName: dashboardData.currentUser.fullName,
+        usernameOrEmail: getStoredUser()?.usernameOrEmail || "",
+        role: dashboardData.currentUser.role
+      });
+    }
     if (dashboardData.todayDate && !hasLoadedOnce) {
       calCursorDate = dashboardData.todayDate;
     }
     setClinicMeta(dashboardData.clinicNameAr, dashboardData.clinicCode);
+    applyRoleVisibility();
 
     lastAutoApprove = !!dashboardData.autoApproveBookings;
     updateAutoApproveChip();
@@ -321,7 +460,7 @@ function startPortalAutoSync() {
     if (!getToken() || document.hidden) return;
     const anyModalOpen = document.querySelector(".mwd-modal-backdrop.open") !== null;
     const activeId = document.activeElement?.id || "";
-    const isTyping = activeId.startsWith("manual") || activeId.startsWith("prop") || activeId.startsWith("set") || activeId.startsWith("reject") || activeId.startsWith("cancel") || activeId.startsWith("resched") || activeId === "apptSearchInput" || activeId === "headerSearchInput";
+    const isTyping = activeId.startsWith("manual") || activeId.startsWith("prop") || activeId.startsWith("set") || activeId.startsWith("reject") || activeId.startsWith("cancel") || activeId.startsWith("resched") || activeId.startsWith("doc") || activeId.startsWith("sched") || activeId.startsWith("leave") || activeId.startsWith("staff") || activeId.startsWith("block") || activeId === "apptSearchInput" || activeId === "headerSearchInput";
     if (anyModalOpen || isTyping) return;
     loadPortalData(true, false);
   }, 5000);
@@ -331,15 +470,32 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden && getToken()) loadPortalData(true, false);
 });
 
+async function loadSpecialties() {
+  if (!getToken()) return;
+  try {
+    const res = await fetch(`${API_ROOT}/portal/specialties`, { headers: authHeaders(), cache: "no-store" });
+    if (!res.ok) return;
+    portalSpecialties = await res.json();
+    populateSpecialtySelect();
+  } catch (_) {}
+}
+
+function populateSpecialtySelect(selectedId = null) {
+  const sel = document.getElementById("docSpecialtyId");
+  if (!sel) return;
+  const isEn = MawaidiUI.getLang() === "en";
+  sel.innerHTML = portalSpecialties.map(s =>
+    `<option value="${Number(s.id)}">${MawaidiUI.escapeHtml(isEn && s.nameEn ? s.nameEn : s.nameAr)}</option>`
+  ).join("");
+  if (selectedId) sel.value = String(selectedId);
+}
+
 async function loadDoctorsForManual(clinicIdOverride = null) {
   let targetClinicId = Number(clinicIdOverride || currentClinicId || 0);
   if (!targetClinicId) {
-    const tok = getToken();
-    if (tok && tok.split(".").length === 3) {
-      try {
-        const payload = JSON.parse(atob(tok.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
-        targetClinicId = Number(payload.clinicId || payload.ClinicId || 0);
-      } catch (_) {}
+    const payload = decodeJwtPayload();
+    if (payload) {
+      targetClinicId = Number(payload.clinicId || payload.ClinicId || 0);
     }
   }
   if (!targetClinicId) return;
@@ -347,14 +503,15 @@ async function loadDoctorsForManual(clinicIdOverride = null) {
 
   const manualSel = document.getElementById("manualDoctorId");
   try {
-    const res = await fetch(`${API_ROOT}/portal/doctors`, { headers: authHeaders(), cache: "no-store" });
+    const res = await fetch(`${API_ROOT}/portal/doctors?_t=${Date.now()}`, { headers: authHeaders(), cache: "no-store" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     portalDoctors = await res.json();
 
-    const docOptions = portalDoctors.map(d =>
+    const activeDoctors = portalDoctors.filter(d => d.isActive !== false);
+    const docOptions = activeDoctors.map(d =>
       `<option value="${Number(d.id)}">${MawaidiUI.escapeHtml(d.fullNameAr)} (${Number(d.consultationFeeJod).toFixed(0)} JOD)</option>`
     ).join("");
-    manualSel.innerHTML = portalDoctors.length ? docOptions : `<option value="">--</option>`;
+    manualSel.innerHTML = activeDoctors.length ? docOptions : `<option value="">--</option>`;
 
     const filterSel = document.getElementById("filterDoctor");
     const calFilterSel = document.getElementById("calDoctorFilter");
@@ -897,7 +1054,7 @@ function renderCalendar() {
 }
 
 /* ==========================================================================
-   Doctors Directory View
+   Doctors Directory, CRUD, Weekly Schedules & Leaves
    ========================================================================== */
 function renderDoctorsDirectory() {
   const wrap = document.getElementById("doctorsDirectoryBody");
@@ -906,34 +1063,455 @@ function renderDoctorsDirectory() {
     wrap.innerHTML = MawaidiUI.renderEmpty(MawaidiUI.t("tabDoctors"), MawaidiUI.t("emptyActivity"));
     return;
   }
-  const dayNames = MawaidiUI.getLang() === "en"
+  const owner = isClinicOwner();
+  const isEn = MawaidiUI.getLang() === "en";
+  const dayNames = isEn
     ? ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
     : ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
 
-  wrap.innerHTML = portalDoctors.map(d => `
-    <div class="mwd-card" style="padding:18px;">
-      <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px;">
-        <div class="mwd-doctor-avatar">${MawaidiUI.escapeHtml(String(d.fullNameAr || "د").charAt(0))}</div>
+  wrap.innerHTML = portalDoctors.map(d => {
+    const active = d.isActive !== false;
+    const specLabel = isEn && d.specialtyNameEn ? d.specialtyNameEn : d.specialtyNameAr;
+    const leaves = d.upcomingLeaves || [];
+    const workingDays = (d.schedules || []).filter(s => s.isWorkingDay);
+
+    return `
+      <div class="mwd-card" style="padding:18px;display:flex;flex-direction:column;justify-content:space-between;">
         <div>
-          <div style="font-weight:800;font-size:15px;">${MawaidiUI.escapeHtml(d.fullNameAr)}</div>
-          <div style="font-size:12.5px;color:var(--mwd-text-muted);">${MawaidiUI.escapeHtml(d.titleAr || d.specialtyNameAr)}</div>
+          <div class="mwd-doctor-card-head">
+            <div style="display:flex;align-items:center;gap:12px;min-width:0;">
+              <div class="mwd-doctor-avatar">${renderDoctorAvatarInner(d.photoUrl, d.fullNameAr)}</div>
+              <div style="min-width:0;">
+                <div style="font-weight:800;font-size:15px;">${MawaidiUI.escapeHtml(d.fullNameAr)}</div>
+                <div style="font-size:12.5px;color:var(--mwd-text-muted);">${MawaidiUI.escapeHtml(d.titleAr || specLabel)}</div>
+              </div>
+            </div>
+            <span class="mwd-badge ${active ? "ok" : "bad"}">${MawaidiUI.escapeHtml(MawaidiUI.t(active ? "statusActive" : "statusInactive"))}</span>
+          </div>
+
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
+            <span class="mwd-badge info">${MawaidiUI.escapeHtml(specLabel)}</span>
+            <span class="mwd-badge neutral mwd-num">${Number(d.consultationFeeJod).toFixed(0)} JOD</span>
+            <span class="mwd-badge neutral mwd-num">${Number(d.slotDurationMinutes)} min</span>
+            ${d.experienceYears ? `<span class="mwd-badge neutral mwd-num">${Number(d.experienceYears)} ${MawaidiUI.escapeHtml(MawaidiUI.t("expYearsUnit"))}</span>` : ""}
+            ${leaves.length ? `<span class="mwd-badge warn mwd-num">${leaves.length} ${MawaidiUI.escapeHtml(MawaidiUI.t("upcomingLeavesTag"))}</span>` : ""}
+          </div>
+
+          ${d.bioAr ? `<p style="margin:0 0 10px;font-size:12.5px;color:var(--mwd-text-secondary);line-height:1.45;">${MawaidiUI.escapeHtml(d.bioAr)}</p>` : ""}
+
+          <div style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--mwd-text-secondary);">
+            ${workingDays.length
+              ? workingDays.map(s => `
+                  <div style="display:flex;justify-content:space-between;gap:8px;">
+                    <span>${dayNames[Number(s.dayOfWeek)] || s.dayOfWeek}</span>
+                    <span class="mwd-num">${MawaidiUI.escapeHtml(s.startTime)} - ${MawaidiUI.escapeHtml(s.endTime)}${s.breakStart && s.breakEnd ? ` (${MawaidiUI.escapeHtml(s.breakStart)}–${MawaidiUI.escapeHtml(s.breakEnd)})` : ""}</span>
+                  </div>
+                `).join("")
+              : `<div style="color:var(--mwd-text-muted);">—</div>`}
+          </div>
+        </div>
+
+        ${owner ? `
+          <div class="mwd-doctor-card-actions">
+            <button type="button" class="mwd-btn mwd-btn-secondary mwd-btn-sm" onclick="openEditDoctorModal(${Number(d.id)})">${MawaidiUI.escapeHtml(MawaidiUI.t("editDoctorBtn"))}</button>
+            <button type="button" class="mwd-btn mwd-btn-secondary mwd-btn-sm" onclick="openScheduleLeavesModal(${Number(d.id)})">${MawaidiUI.escapeHtml(MawaidiUI.t("scheduleLeavesBtn"))}</button>
+            <button type="button" class="mwd-btn ${active ? "mwd-btn-warn" : "mwd-btn-ok"} mwd-btn-sm" onclick="toggleDoctorStatus(${Number(d.id)}, ${!active})">${MawaidiUI.escapeHtml(MawaidiUI.t(active ? "deactivateBtn" : "activateBtn"))}</button>
+          </div>
+        ` : ""}
+      </div>
+    `;
+  }).join("");
+}
+
+function normalizeTimeSpanStr(val) {
+  const v = String(val || "").trim();
+  if (!v) return null;
+  return /^\d{2}:\d{2}$/.test(v) ? `${v}:00` : v;
+}
+
+function resolveMediaUrl(url) {
+  const v = String(url || "").trim();
+  if (!v) return "";
+  if (v.startsWith("http://") || v.startsWith("https://") || v.startsWith("blob:") || v.startsWith("data:")) return v;
+  const origin = window.location.protocol === "file:" ? "http://localhost:5190" : window.location.origin;
+  return origin + (v.startsWith("/") ? v : "/" + v);
+}
+
+function renderDoctorAvatarInner(photoUrl, fullName) {
+  const fallback = MawaidiUI.escapeHtml(String(fullName || "د").trim().charAt(0) || "د");
+  const resolved = resolveMediaUrl(photoUrl);
+  if (!resolved) return fallback;
+  return `<img src="${MawaidiUI.escapeHtml(resolved)}" alt="" onerror="this.parentElement.textContent='${fallback}'" />`;
+}
+
+function renderDoctorPhotoPreview(photoUrl, fullName = "د") {
+  const box = document.getElementById("docPhotoPreview");
+  const clearBtn = document.getElementById("docPhotoClearBtn");
+  const statusEl = document.getElementById("docPhotoStatus");
+  const hasUrl = !!String(photoUrl || "").trim();
+  if (box) box.innerHTML = renderDoctorAvatarInner(photoUrl, fullName);
+  if (clearBtn) clearBtn.classList.toggle("hidden", !hasUrl);
+  if (statusEl) {
+    statusEl.textContent = hasUrl ? MawaidiUI.t("docPhotoUploaded") : MawaidiUI.t("docPhotoHint");
+    statusEl.style.color = hasUrl ? "var(--mwd-ok-fg)" : "var(--mwd-text-muted)";
+  }
+}
+
+function clearDoctorPhoto() {
+  const urlEl = document.getElementById("docPhotoUrl");
+  const fileEl = document.getElementById("docPhotoFile");
+  if (urlEl) urlEl.value = "";
+  if (fileEl) fileEl.value = "";
+  const fullName = document.getElementById("docFullNameAr")?.value || "د";
+  renderDoctorPhotoPreview("", fullName);
+}
+
+async function handleDoctorPhotoSelected(input) {
+  const file = input?.files?.[0];
+  if (!file) return;
+  if (file.size > 5 * 1024 * 1024) {
+    MawaidiUI.toast("الحد الأقصى لحجم الصورة 5 ميجابايت", "err");
+    input.value = "";
+    return;
+  }
+
+  const box = document.getElementById("docPhotoPreview");
+  const statusEl = document.getElementById("docPhotoStatus");
+  const saveBtn = document.getElementById("saveDoctorBtn");
+  const pickBtn = document.getElementById("docPhotoPickBtn");
+  const localPreview = URL.createObjectURL(file);
+  if (box) box.innerHTML = `<img src="${localPreview}" alt="" />`;
+  if (statusEl) {
+    statusEl.textContent = MawaidiUI.t("docPhotoUploading");
+    statusEl.style.color = "var(--mwd-text-muted)";
+  }
+  if (saveBtn) saveBtn.disabled = true;
+  if (pickBtn) pickBtn.disabled = true;
+
+  try {
+    const fd = new FormData();
+    fd.append("file", file);
+    const res = await fetch(`${API_ROOT}/portal/doctors/upload-photo`, {
+      method: "POST",
+      headers: { "Authorization": "Bearer " + getToken() },
+      body: fd
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok || !d.photoUrl) {
+      MawaidiUI.toast(d.message || "فشل رفع الصورة", "err");
+      clearDoctorPhoto();
+      return;
+    }
+    document.getElementById("docPhotoUrl").value = d.photoUrl;
+    renderDoctorPhotoPreview(d.photoUrl, document.getElementById("docFullNameAr")?.value || "د");
+    MawaidiUI.toast(d.message || MawaidiUI.t("docPhotoUploaded"), "ok");
+  } catch (err) {
+    MawaidiUI.toast(MawaidiUI.t("errorDesc"), "err");
+    clearDoctorPhoto();
+  } finally {
+    URL.revokeObjectURL(localPreview);
+    if (saveBtn) saveBtn.disabled = false;
+    if (pickBtn) pickBtn.disabled = false;
+  }
+}
+
+async function openAddDoctorModal() {
+  if (!isClinicOwner()) return MawaidiUI.toast(MawaidiUI.t("accessDeniedToast"), "err");
+  if (!portalSpecialties.length) await loadSpecialties();
+
+  document.getElementById("docModalId").value = "";
+  document.getElementById("doctorModalTitle").textContent = MawaidiUI.t("docModalAddTitle");
+  document.getElementById("saveDoctorBtn").textContent = MawaidiUI.t("saveDoctorBtn");
+  document.getElementById("docFullNameAr").value = "";
+  document.getElementById("docTitleAr").value = "";
+  populateSpecialtySelect(portalSpecialties[0]?.id || 1);
+  document.getElementById("docFeeJod").value = "25";
+  document.getElementById("docSlotDuration").value = "30";
+  document.getElementById("docExperienceYears").value = "5";
+  document.getElementById("docPhotoUrl").value = "";
+  if (document.getElementById("docPhotoFile")) document.getElementById("docPhotoFile").value = "";
+  renderDoctorPhotoPreview("", "د");
+  document.getElementById("docBioAr").value = "";
+  document.getElementById("docIsActive").checked = true;
+  document.getElementById("doctorModal").classList.add("open");
+}
+
+async function openEditDoctorModal(doctorId) {
+  if (!isClinicOwner()) return MawaidiUI.toast(MawaidiUI.t("accessDeniedToast"), "err");
+  if (!portalSpecialties.length) await loadSpecialties();
+  const doc = portalDoctors.find(x => Number(x.id) === Number(doctorId));
+  if (!doc) return;
+
+  document.getElementById("docModalId").value = String(doc.id);
+  document.getElementById("doctorModalTitle").textContent = MawaidiUI.t("docModalEditTitle");
+  document.getElementById("saveDoctorBtn").textContent = MawaidiUI.t("saveChangesBtn");
+  document.getElementById("docFullNameAr").value = doc.fullNameAr || "";
+  document.getElementById("docTitleAr").value = doc.titleAr || "";
+  populateSpecialtySelect(doc.specialtyId);
+  document.getElementById("docFeeJod").value = String(doc.consultationFeeJod ?? 25);
+  document.getElementById("docSlotDuration").value = String(doc.slotDurationMinutes ?? 30);
+  document.getElementById("docExperienceYears").value = String(doc.experienceYears ?? 0);
+  document.getElementById("docPhotoUrl").value = doc.photoUrl || "";
+  if (document.getElementById("docPhotoFile")) document.getElementById("docPhotoFile").value = "";
+  renderDoctorPhotoPreview(doc.photoUrl || "", doc.fullNameAr || "د");
+  document.getElementById("docBioAr").value = doc.bioAr || "";
+  document.getElementById("docIsActive").checked = (doc.isActive !== false);
+  document.getElementById("doctorModal").classList.add("open");
+}
+
+function closeDoctorModal() {
+  document.getElementById("doctorModal")?.classList.remove("open");
+}
+
+async function submitDoctorModal() {
+  if (!isClinicOwner()) return MawaidiUI.toast(MawaidiUI.t("accessDeniedToast"), "err");
+  const doctorId = document.getElementById("docModalId").value.trim();
+  const fullNameAr = document.getElementById("docFullNameAr").value.trim();
+  const specialtyId = Number(document.getElementById("docSpecialtyId").value);
+  const consultationFeeJod = Number(document.getElementById("docFeeJod").value);
+  const slotDurationMinutes = Number(document.getElementById("docSlotDuration").value);
+  const expRaw = document.getElementById("docExperienceYears").value;
+
+  if (!fullNameAr) {
+    return MawaidiUI.toast("يرجى إدخال اسم الطبيب", "err");
+  }
+
+  const payload = {
+    specialtyId,
+    fullNameAr,
+    titleAr: document.getElementById("docTitleAr").value.trim() || null,
+    consultationFeeJod,
+    slotDurationMinutes,
+    experienceYears: expRaw !== "" ? Number(expRaw) : null,
+    photoUrl: document.getElementById("docPhotoUrl").value.trim() || null,
+    bioAr: document.getElementById("docBioAr").value.trim() || null,
+    isActive: !!document.getElementById("docIsActive").checked
+  };
+
+  const btn = document.getElementById("saveDoctorBtn");
+  btn.disabled = true;
+  try {
+    const isEdit = !!doctorId;
+    const url = isEdit ? `${API_ROOT}/portal/doctors/${doctorId}` : `${API_ROOT}/portal/doctors`;
+    const res = await fetch(url, {
+      method: isEdit ? "PUT" : "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(payload)
+    });
+    const d = await res.json().catch(() => ({}));
+    MawaidiUI.toast(d.message || (res.ok ? "تم الحفظ" : "Error"), res.ok ? "ok" : "err");
+    if (res.ok) {
+      closeDoctorModal();
+      await loadDoctorsForManual();
+      await loadPortalData(true, false);
+    }
+  } catch (err) {
+    MawaidiUI.toast(MawaidiUI.t("errorDesc"), "err");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function toggleDoctorStatus(doctorId, nextIsActive) {
+  if (!isClinicOwner()) return MawaidiUI.toast(MawaidiUI.t("accessDeniedToast"), "err");
+  try {
+    const res = await fetch(`${API_ROOT}/portal/doctors/${doctorId}/status`, {
+      method: "PATCH",
+      headers: authHeaders(),
+      body: JSON.stringify({ isActive: nextIsActive })
+    });
+    const d = await res.json().catch(() => ({}));
+    MawaidiUI.toast(d.message || "Updated", res.ok ? "ok" : "err");
+    if (res.ok) {
+      await loadDoctorsForManual();
+      await loadPortalData(true, false);
+    }
+  } catch (err) {
+    MawaidiUI.toast(MawaidiUI.t("errorDesc"), "err");
+  }
+}
+
+function openScheduleLeavesModal(doctorId) {
+  if (!isClinicOwner()) return MawaidiUI.toast(MawaidiUI.t("accessDeniedToast"), "err");
+  const doc = portalDoctors.find(x => Number(x.id) === Number(doctorId));
+  if (!doc) return;
+
+  document.getElementById("schedDoctorId").value = String(doc.id);
+  document.getElementById("schedDoctorSubtitle").textContent = `${doc.fullNameAr} — ${doc.specialtyNameAr}`;
+  document.getElementById("leaveStartInput").value = "";
+  document.getElementById("leaveEndInput").value = "";
+  document.getElementById("leaveReasonInput").value = "";
+  if (!document.getElementById("leaveDateInput").value) {
+    document.getElementById("leaveDateInput").value = formatLocalIso(new Date(Date.now() + 86400000));
+  }
+
+  renderScheduleEditorGrid(doc);
+  renderDoctorLeavesList(doc);
+  document.getElementById("doctorScheduleModal").classList.add("open");
+}
+
+function closeScheduleLeavesModal() {
+  document.getElementById("doctorScheduleModal")?.classList.remove("open");
+}
+
+function renderScheduleEditorGrid(doc) {
+  const isEn = MawaidiUI.getLang() === "en";
+  const dayNames = isEn
+    ? ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+    : ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
+  const schedByDay = new Map((doc.schedules || []).map(s => [Number(s.dayOfWeek), s]));
+  const grid = document.getElementById("schedWeeklyGrid");
+
+  grid.innerHTML = [0, 1, 2, 3, 4, 5, 6].map(dow => {
+    const row = schedByDay.get(dow);
+    const working = row ? !!row.isWorkingDay : (dow !== 5);
+    const startVal = row?.startTime ? String(row.startTime).slice(0, 5) : "09:00";
+    const endVal = row?.endTime ? String(row.endTime).slice(0, 5) : "17:00";
+    const breakStartVal = row?.breakStart ? String(row.breakStart).slice(0, 5) : "";
+    const breakEndVal = row?.breakEnd ? String(row.breakEnd).slice(0, 5) : "";
+
+    return `
+      <div class="mwd-sched-row ${working ? "" : "is-off"}" data-sched-day="${dow}">
+        <label class="mwd-sched-day-check">
+          <input id="schedWorking_${dow}" type="checkbox" ${working ? "checked" : ""} onchange="this.closest('.mwd-sched-row').classList.toggle('is-off', !this.checked)" />
+          <span>${dayNames[dow]}</span>
+        </label>
+        <div class="mwd-field">
+          <label class="mwd-label" style="font-size:11px;" for="schedStart_${dow}">${MawaidiUI.escapeHtml(MawaidiUI.t("startTimeLabel"))}</label>
+          <input id="schedStart_${dow}" class="mwd-input mwd-num" type="time" value="${startVal}" />
+        </div>
+        <div class="mwd-field">
+          <label class="mwd-label" style="font-size:11px;" for="schedEnd_${dow}">${MawaidiUI.escapeHtml(MawaidiUI.t("endTimeLabel"))}</label>
+          <input id="schedEnd_${dow}" class="mwd-input mwd-num" type="time" value="${endVal}" />
+        </div>
+        <div class="mwd-field">
+          <label class="mwd-label" style="font-size:11px;" for="schedBreakStart_${dow}">${MawaidiUI.escapeHtml(MawaidiUI.t("breakStartLabel"))}</label>
+          <input id="schedBreakStart_${dow}" class="mwd-input mwd-num" type="time" value="${breakStartVal}" />
+        </div>
+        <div class="mwd-field">
+          <label class="mwd-label" style="font-size:11px;" for="schedBreakEnd_${dow}">${MawaidiUI.escapeHtml(MawaidiUI.t("breakEndLabel"))}</label>
+          <input id="schedBreakEnd_${dow}" class="mwd-input mwd-num" type="time" value="${breakEndVal}" />
         </div>
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
-        <span class="mwd-badge ok">${MawaidiUI.escapeHtml(d.specialtyNameAr)}</span>
-        <span class="mwd-badge info mwd-num">${Number(d.consultationFeeJod).toFixed(0)} JOD</span>
-        <span class="mwd-badge neutral mwd-num">${Number(d.slotDurationMinutes)} min</span>
-      </div>
-      <div style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--mwd-text-secondary);">
-        ${(d.schedules || []).filter(s => s.isWorkingDay).map(s => `
-          <div style="display:flex;justify-content:space-between;">
-            <span>${dayNames[Number(s.dayOfWeek)] || s.dayOfWeek}</span>
-            <span class="mwd-num">${MawaidiUI.escapeHtml(s.startTime)} - ${MawaidiUI.escapeHtml(s.endTime)}</span>
+    `;
+  }).join("");
+}
+
+function renderDoctorLeavesList(doc) {
+  const listEl = document.getElementById("docLeavesList");
+  if (!listEl) return;
+  const leaves = doc?.upcomingLeaves || [];
+  if (!leaves.length) {
+    listEl.innerHTML = `<div style="font-size:13px;color:var(--mwd-text-muted);">${MawaidiUI.escapeHtml(MawaidiUI.t("noLeaves"))}</div>`;
+    return;
+  }
+
+  listEl.innerHTML = leaves.map(lv => {
+    const timeRange = (lv.startTime && lv.endTime)
+      ? `${lv.startTime} - ${lv.endTime}`
+      : MawaidiUI.t("fullDayLabel");
+    return `
+      <div class="mwd-leave-item">
+        <div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <strong class="mwd-num">${MawaidiUI.escapeHtml(lv.date)}</strong>
+            <span class="mwd-badge warn mwd-num">${MawaidiUI.escapeHtml(timeRange)}</span>
           </div>
-        `).join("")}
+          <div style="font-size:12.5px;color:var(--mwd-text-secondary);margin-top:2px;">${MawaidiUI.escapeHtml(lv.reasonAr || "-")}</div>
+        </div>
+        <button type="button" class="mwd-btn mwd-btn-bad mwd-btn-sm" onclick="deleteDoctorLeave(${Number(doc.id)}, ${Number(lv.id)})">${MawaidiUI.escapeHtml(MawaidiUI.t("deleteLeaveBtn"))}</button>
       </div>
-    </div>
-  `).join("");
+    `;
+  }).join("");
+}
+
+async function saveDoctorSchedules() {
+  if (!isClinicOwner()) return MawaidiUI.toast(MawaidiUI.t("accessDeniedToast"), "err");
+  const doctorId = Number(document.getElementById("schedDoctorId").value);
+  const schedules = [];
+  for (let dow = 0; dow <= 6; dow++) {
+    const isWorkingDay = !!document.getElementById(`schedWorking_${dow}`)?.checked;
+    const startTime = normalizeTimeSpanStr(document.getElementById(`schedStart_${dow}`)?.value) || "09:00:00";
+    const endTime = normalizeTimeSpanStr(document.getElementById(`schedEnd_${dow}`)?.value) || "17:00:00";
+    const breakStart = normalizeTimeSpanStr(document.getElementById(`schedBreakStart_${dow}`)?.value);
+    const breakEnd = normalizeTimeSpanStr(document.getElementById(`schedBreakEnd_${dow}`)?.value);
+    schedules.push({ dayOfWeek: dow, startTime, endTime, breakStart, breakEnd, isWorkingDay });
+  }
+
+  const btn = document.getElementById("saveScheduleBtn");
+  btn.disabled = true;
+  try {
+    const res = await fetch(`${API_ROOT}/portal/doctors/${doctorId}/schedules`, {
+      method: "PUT",
+      headers: authHeaders(),
+      body: JSON.stringify({ schedules })
+    });
+    const d = await res.json().catch(() => ({}));
+    MawaidiUI.toast(d.message || "Saved", res.ok ? "ok" : "err");
+    if (res.ok) {
+      await loadDoctorsForManual();
+      const updated = portalDoctors.find(x => Number(x.id) === doctorId);
+      if (updated) renderScheduleEditorGrid(updated);
+    }
+  } catch (err) {
+    MawaidiUI.toast(MawaidiUI.t("errorDesc"), "err");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function addDoctorLeave() {
+  if (!isClinicOwner()) return MawaidiUI.toast(MawaidiUI.t("accessDeniedToast"), "err");
+  const doctorId = Number(document.getElementById("schedDoctorId").value);
+  const date = document.getElementById("leaveDateInput").value;
+  if (!date) return MawaidiUI.toast("يرجى اختيار تاريخ الإجازة", "err");
+
+  const startTime = normalizeTimeSpanStr(document.getElementById("leaveStartInput").value);
+  const endTime = normalizeTimeSpanStr(document.getElementById("leaveEndInput").value);
+  const reasonAr = document.getElementById("leaveReasonInput").value.trim() || null;
+
+  const btn = document.getElementById("addLeaveBtn");
+  btn.disabled = true;
+  try {
+    const res = await fetch(`${API_ROOT}/portal/doctors/${doctorId}/leaves`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ date, startTime, endTime, reasonAr })
+    });
+    const d = await res.json().catch(() => ({}));
+    MawaidiUI.toast(d.message || "Added", res.ok ? "ok" : "err");
+    if (res.ok) {
+      document.getElementById("leaveStartInput").value = "";
+      document.getElementById("leaveEndInput").value = "";
+      document.getElementById("leaveReasonInput").value = "";
+      await loadDoctorsForManual();
+      const updated = portalDoctors.find(x => Number(x.id) === doctorId);
+      if (updated) renderDoctorLeavesList(updated);
+    }
+  } catch (err) {
+    MawaidiUI.toast(MawaidiUI.t("errorDesc"), "err");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function deleteDoctorLeave(doctorId, leaveId) {
+  if (!isClinicOwner()) return MawaidiUI.toast(MawaidiUI.t("accessDeniedToast"), "err");
+  try {
+    const res = await fetch(`${API_ROOT}/portal/doctors/${doctorId}/leaves/${leaveId}`, {
+      method: "DELETE",
+      headers: authHeaders()
+    });
+    const d = await res.json().catch(() => ({}));
+    MawaidiUI.toast(d.message || "Deleted", res.ok ? "ok" : "err");
+    if (res.ok) {
+      await loadDoctorsForManual();
+      const updated = portalDoctors.find(x => Number(x.id) === Number(doctorId));
+      if (updated) renderDoctorLeavesList(updated);
+    }
+  } catch (err) {
+    MawaidiUI.toast(MawaidiUI.t("errorDesc"), "err");
+  }
 }
 
 /* ==========================================================================
@@ -1094,6 +1672,178 @@ async function saveSettings() {
     MawaidiUI.toast(MawaidiUI.t("errorDesc"), "err");
   } finally {
     btn.disabled = false;
+  }
+}
+
+/* ==========================================================================
+   Staff Management (ClinicOwner Only) & Blocked Patients (Both Roles)
+   ========================================================================== */
+async function loadStaffList() {
+  if (!getToken() || !isClinicOwner()) return;
+  const tbody = document.getElementById("staffTableBody");
+  if (tbody) tbody.innerHTML = MawaidiUI.renderTableSkeleton(6, 3);
+  try {
+    const res = await fetch(`${API_ROOT}/portal/staff?_t=${Date.now()}`, { headers: authHeaders(), cache: "no-store" });
+    if (res.status === 401) return logout();
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    portalStaff = await res.json();
+    renderStaffList();
+  } catch (err) {
+    if (tbody) tbody.innerHTML = `<tr><td colspan="6">${MawaidiUI.renderError(MawaidiUI.t("errorTitle"), MawaidiUI.t("errorDesc"))}</td></tr>`;
+  }
+}
+
+function renderStaffList() {
+  const tbody = document.getElementById("staffTableBody");
+  if (!tbody) return;
+  if (!portalStaff.length) {
+    tbody.innerHTML = `<tr><td colspan="6">${MawaidiUI.renderEmpty(MawaidiUI.t("staffListTitle"), MawaidiUI.t("noStaff"))}</td></tr>`;
+    return;
+  }
+  const currentId = Number(getStoredUser()?.id || 0);
+  tbody.innerHTML = portalStaff.map(u => {
+    const isSelf = currentId > 0 && Number(u.id) === currentId;
+    const isRec = String(u.role) === "Receptionist";
+    const active = !!u.isActive;
+    return `
+      <tr>
+        <td><strong>${MawaidiUI.escapeHtml(u.fullName)}</strong></td>
+        <td class="mwd-num">${MawaidiUI.escapeHtml(u.usernameOrEmail)}</td>
+        <td><span class="mwd-badge ${isRec ? "info" : "ok"}">${MawaidiUI.escapeHtml(getRoleLabel(u.role))}</span></td>
+        <td><span class="mwd-badge ${active ? "ok" : "bad"}">${MawaidiUI.escapeHtml(MawaidiUI.t(active ? "statusActive" : "statusInactive"))}</span></td>
+        <td class="mwd-num">${MawaidiUI.escapeHtml(MawaidiUI.formatDateTimeIso(u.createdAt))}</td>
+        <td>
+          ${!isSelf
+            ? `<button type="button" class="mwd-btn ${active ? "mwd-btn-warn" : "mwd-btn-ok"} mwd-btn-sm" onclick="toggleStaffStatus(${Number(u.id)}, ${!active})">${MawaidiUI.escapeHtml(MawaidiUI.t(active ? "deactivateBtn" : "activateBtn"))}</button>`
+            : `<span class="mwd-badge neutral">Current</span>`}
+        </td>
+      </tr>
+    `;
+  }).join("");
+}
+
+async function createStaffUser() {
+  if (!isClinicOwner()) return MawaidiUI.toast(MawaidiUI.t("accessDeniedToast"), "err");
+  const fullName = document.getElementById("staffFullName").value.trim();
+  const usernameOrEmail = document.getElementById("staffUsername").value.trim();
+  const password = document.getElementById("staffPassword").value;
+  const role = document.getElementById("staffRole").value || "Receptionist";
+
+  if (!fullName || !usernameOrEmail || !password) {
+    return MawaidiUI.toast("يرجى تعبئة الاسم واسم المستخدم وكلمة المرور", "err");
+  }
+
+  const btn = document.getElementById("createStaffBtn");
+  btn.disabled = true;
+  try {
+    const res = await fetch(`${API_ROOT}/portal/staff`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ fullName, usernameOrEmail, password, role })
+    });
+    const d = await res.json().catch(() => ({}));
+    MawaidiUI.toast(d.message || "Created", res.ok ? "ok" : "err");
+    if (res.ok) {
+      document.getElementById("staffFullName").value = "";
+      document.getElementById("staffUsername").value = "";
+      document.getElementById("staffPassword").value = "";
+      await loadStaffList();
+    }
+  } catch (err) {
+    MawaidiUI.toast(MawaidiUI.t("errorDesc"), "err");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function toggleStaffStatus(userId, nextIsActive) {
+  if (!isClinicOwner()) return MawaidiUI.toast(MawaidiUI.t("accessDeniedToast"), "err");
+  try {
+    const res = await fetch(`${API_ROOT}/portal/staff/${userId}/status`, {
+      method: "PATCH",
+      headers: authHeaders(),
+      body: JSON.stringify({ isActive: nextIsActive })
+    });
+    const d = await res.json().catch(() => ({}));
+    MawaidiUI.toast(d.message || "Updated", res.ok ? "ok" : "err");
+    if (res.ok) await loadStaffList();
+  } catch (err) {
+    MawaidiUI.toast(MawaidiUI.t("errorDesc"), "err");
+  }
+}
+
+async function loadBlockedPatients() {
+  if (!getToken()) return;
+  const tbody = document.getElementById("blockedTableBody");
+  if (tbody) tbody.innerHTML = MawaidiUI.renderTableSkeleton(4, 3);
+  try {
+    const res = await fetch(`${API_ROOT}/portal/blocked-patients?_t=${Date.now()}`, { headers: authHeaders(), cache: "no-store" });
+    if (res.status === 401) return logout();
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    portalBlockedPatients = await res.json();
+    renderBlockedPatients();
+  } catch (err) {
+    if (tbody) tbody.innerHTML = `<tr><td colspan="4">${MawaidiUI.renderError(MawaidiUI.t("errorTitle"), MawaidiUI.t("errorDesc"))}</td></tr>`;
+  }
+}
+
+function renderBlockedPatients() {
+  const tbody = document.getElementById("blockedTableBody");
+  if (!tbody) return;
+  if (!portalBlockedPatients.length) {
+    tbody.innerHTML = `<tr><td colspan="4">${MawaidiUI.renderEmpty(MawaidiUI.t("blockedListTitle"), MawaidiUI.t("noBlocked"))}</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = portalBlockedPatients.map(b => `
+    <tr>
+      <td class="mwd-num"><strong>${MawaidiUI.escapeHtml(b.patientPhone)}</strong></td>
+      <td>${MawaidiUI.escapeHtml(b.reasonAr || "-")}</td>
+      <td class="mwd-num">${MawaidiUI.escapeHtml(MawaidiUI.formatDateTimeIso(b.blockedAtUtc))}</td>
+      <td>
+        <button type="button" class="mwd-btn mwd-btn-secondary mwd-btn-sm" onclick="unblockPatientPhone('${MawaidiUI.escapeHtml(b.patientPhone)}')">${MawaidiUI.escapeHtml(MawaidiUI.t("unblockBtn"))}</button>
+      </td>
+    </tr>
+  `).join("");
+}
+
+async function blockPatientPhone() {
+  const patientPhone = document.getElementById("blockPatientPhone").value.trim();
+  const reasonAr = document.getElementById("blockReasonAr").value.trim() || null;
+  if (!patientPhone) return MawaidiUI.toast("يرجى إدخال رقم الهاتف", "err");
+
+  const btn = document.getElementById("blockPhoneSubmitBtn");
+  btn.disabled = true;
+  try {
+    const res = await fetch(`${API_ROOT}/portal/blocked-patients`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ patientPhone, reasonAr })
+    });
+    const d = await res.json().catch(() => ({}));
+    MawaidiUI.toast(d.message || "Blocked", res.ok ? "ok" : "err");
+    if (res.ok) {
+      document.getElementById("blockPatientPhone").value = "";
+      document.getElementById("blockReasonAr").value = "";
+      await loadBlockedPatients();
+    }
+  } catch (err) {
+    MawaidiUI.toast(MawaidiUI.t("errorDesc"), "err");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function unblockPatientPhone(phone) {
+  try {
+    const res = await fetch(`${API_ROOT}/portal/blocked-patients/${encodeURIComponent(phone)}`, {
+      method: "DELETE",
+      headers: authHeaders()
+    });
+    const d = await res.json().catch(() => ({}));
+    MawaidiUI.toast(d.message || "Unblocked", res.ok ? "ok" : "err");
+    if (res.ok) await loadBlockedPatients();
+  } catch (err) {
+    MawaidiUI.toast(MawaidiUI.t("errorDesc"), "err");
   }
 }
 

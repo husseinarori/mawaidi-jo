@@ -188,6 +188,25 @@
       margin-bottom: 14px;
     }
 
+    @keyframes focusCardPulse {
+      0% { box-shadow: 0 0 0 0 rgba(15, 108, 189, 0.45); border-color: var(--primary); background: #eef6ff; }
+      65% { box-shadow: 0 0 0 10px rgba(15, 108, 189, 0); border-color: var(--primary); background: #f7fbff; }
+      100% { box-shadow: none; border-color: var(--border); background: var(--bg-card); }
+    }
+    .card-focus-highlight {
+      animation: focusCardPulse 1.6s ease-out;
+    }
+    .inline-feedback {
+      display: inline-block;
+      margin-right: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      vertical-align: middle;
+    }
+    .inline-feedback.ok { color: var(--success-fg); }
+    .inline-feedback.err { color: var(--danger-fg); }
+    .sched-row-selected { background: #eef6ff; }
+
     .toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
     .toolbar input, .toolbar select { width: auto; min-width: 190px; }
 
@@ -390,13 +409,16 @@
           </div>
         </div>
 
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;">
-          <div class="card">
-            <h3>ضبط جدول دوام الطبيب</h3>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px;">
+          <div class="card" id="scheduleCard">
+            <div class="card-header" style="margin-bottom:10px;">
+              <h3>ضبط جدول دوام الطبيب</h3>
+              <span id="selectedDoctorBadge" class="pill pill-ok" style="display:none;"></span>
+            </div>
             <label>رقم الطبيب (Doctor ID)</label>
-            <input id="schedDoctorId" type="number" min="1" placeholder="مثال: 1" />
-            <label>اليوم</label>
-            <select id="schedDayOfWeek">
+            <input id="schedDoctorId" type="number" min="1" placeholder="مثال: 1" onchange="onManualDoctorIdChange(this.value)" />
+            <label style="margin-top:8px;">اليوم</label>
+            <select id="schedDayOfWeek" onchange="onSchedDayChange()">
               <option value="0">الأحد (Sunday)</option>
               <option value="1">الاثنين (Monday)</option>
               <option value="2">الثلاثاء (Tuesday)</option>
@@ -405,25 +427,42 @@
               <option value="5">الجمعة (Friday)</option>
               <option value="6">السبت (Saturday)</option>
             </select>
-            <label>ساعة البداية</label>
-            <input id="schedStart" type="time" value="09:00" />
-            <label>ساعة النهاية</label>
-            <input id="schedEnd" type="time" value="17:00" />
-            <label><input id="schedIsWorking" type="checkbox" checked /> يوم عمل فعال</label>
-            <div style="margin-top:10px;">
-              <button class="btn-primary" onclick="saveDoctorScheduleAdmin()">حفظ جدول الدوام</button>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px;">
+              <div>
+                <label>ساعة البداية</label>
+                <input id="schedStart" type="time" value="09:00" />
+              </div>
+              <div>
+                <label>ساعة النهاية</label>
+                <input id="schedEnd" type="time" value="17:00" />
+              </div>
             </div>
+            <label style="margin-top:10px;display:flex;align-items:center;gap:8px;cursor:pointer;">
+              <input id="schedIsWorking" type="checkbox" checked style="width:auto;" /> يوم عمل فعال
+            </label>
+            <div style="margin-top:12px;display:flex;align-items:center;flex-wrap:wrap;gap:8px;">
+              <button id="saveScheduleBtn" type="button" class="btn btn-primary" style="width:auto;" onclick="saveDoctorScheduleAdmin()">حفظ جدول الدوام</button>
+              <span id="schedSaveMsg" class="inline-feedback"></span>
+            </div>
+            <div id="doctorWeeklyScheduleWrap" style="margin-top:16px;"></div>
           </div>
 
-          <div class="card">
-            <h3>إضافة إجازة / فترة توقف للطبيب</h3>
+          <div class="card" id="offCard">
+            <div class="card-header" style="margin-bottom:10px;">
+              <h3>إضافة إجازة / فترة توقف للطبيب</h3>
+              <span id="offSelectedDoctorBadge" class="pill pill-warn" style="display:none;"></span>
+            </div>
             <label>رقم الطبيب (Doctor ID)</label>
             <input id="offDoctorId" type="number" min="1" placeholder="مثال: 1" />
-            <label>التاريخ</label>
+            <label style="margin-top:8px;">التاريخ</label>
             <input id="offDate" type="date" />
-            <label>السبب (عربي)</label>
+            <label style="margin-top:8px;">السبب (عربي)</label>
             <input id="offReason" type="text" placeholder="مثال: إجازة سنوية أو مؤتمر" />
-            <button class="btn-primary" onclick="addDoctorTimeOffAdmin()">إضافة الإجازة</button>
+            <div style="margin-top:12px;display:flex;align-items:center;flex-wrap:wrap;gap:8px;">
+              <button id="addTimeOffBtn" type="button" class="btn btn-primary" style="width:auto;" onclick="addDoctorTimeOffAdmin()">إضافة الإجازة</button>
+              <span id="offSaveMsg" class="inline-feedback"></span>
+            </div>
+            <div id="doctorLeavesWrap" style="margin-top:16px;"></div>
           </div>
         </div>
       </section>
@@ -603,7 +642,7 @@
   </div>
 
   <script>
-    const API_BASE = "http://localhost:5190/api/v1";
+    const API_BASE = (window.location.protocol === "file:" ? "http://localhost:5190" : window.location.origin) + "/api/v1";
     let token = localStorage.getItem("mawaidi_admin_token") || "";
     let locationsCache = [];
 
@@ -1004,36 +1043,233 @@ async function retryWebhook(id) {
       await loadDoctorsForAdminClinic();
     }
 
+    let adminDoctorsCache = [];
+    let selectedDoctorScheduleCache = [];
+    let selectedDoctorTimeOffsCache = [];
+
+    const AR_DAY_NAMES = [
+      "الأحد (Sunday)",
+      "الاثنين (Monday)",
+      "الثلاثاء (Tuesday)",
+      "الأربعاء (Wednesday)",
+      "الخميس (Thursday)",
+      "الجمعة (Friday)",
+      "السبت (Saturday)"
+    ];
+
+    function setInlineMsg(elId, msg, isErr = false) {
+      const el = document.getElementById(elId);
+      if (!el) return;
+      el.textContent = msg || "";
+      el.className = "inline-feedback" + (msg ? (isErr ? " err" : " ok") : "");
+    }
+
+    function normalizeTimeSpan(val, fallback = "09:00:00") {
+      const v = String(val || "").trim();
+      if (!v) return fallback;
+      if (/^\d{2}:\d{2}$/.test(v)) return `${v}:00`;
+      if (/^\d{2}:\d{2}:\d{2}$/.test(v)) return v;
+      return fallback;
+    }
+
     async function loadDoctorsForAdminClinic() {
       const sel = document.getElementById("docClinicSelect");
       const tbody = document.getElementById("adminDoctorsBody");
       if (!sel || !sel.value || !tbody) return;
-      const res = await fetch(`http://localhost:5190/api/v1/clinics/${sel.value}/doctors`);
-      if (!res.ok) {
-        tbody.innerHTML = `<tr><td colspan="6">تعذر جلب الأطباء</td></tr>`;
-        return;
+      try {
+        const res = await fetch(`${API_BASE}/clinics/${sel.value}/doctors`);
+        if (!res.ok) {
+          tbody.innerHTML = `<tr><td colspan="6">تعذر جلب الأطباء</td></tr>`;
+          return;
+        }
+        const docs = await res.json();
+        adminDoctorsCache = Array.isArray(docs) ? docs : [];
+        if (adminDoctorsCache.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="6">لا يوجد أطباء مضافون لهذه العيادة بعد</td></tr>`;
+          return;
+        }
+        tbody.innerHTML = adminDoctorsCache.map(d => `
+          <tr>
+            <td>${d.id}</td>
+            <td><strong>${d.fullNameAr}</strong></td>
+            <td>${d.titleAr || ""} — ${d.specialtyNameAr || ""}</td>
+            <td>${d.consultationFeeJod} د.أ</td>
+            <td>${d.slotDurationMinutes} دقيقة</td>
+            <td><button type="button" class="btn btn-primary btn-sm" style="width:auto;" onclick="selectDoctorForSchedule(${d.id})">ضبط الدوام</button></td>
+          </tr>
+        `).join("");
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="6">تعذر الاتصال بالخادم</td></tr>`;
       }
-      const docs = await res.json();
-      if (!Array.isArray(docs) || docs.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="6">لا يوجد أطباء مضافون لهذه العيادة بعد</td></tr>`;
-        return;
-      }
-      tbody.innerHTML = docs.map(d => `
-        <tr>
-          <td>${d.id}</td>
-          <td><strong>${d.fullNameAr}</strong></td>
-          <td>${d.titleAr || ""} — ${d.specialtyNameAr || ""}</td>
-          <td>${d.consultationFeeJod} د.أ</td>
-          <td>${d.slotDurationMinutes} دقيقة</td>
-          <td><button class="btn-primary" onclick="selectDoctorForSchedule(${d.id})">ضبط الدوام</button></td>
-        </tr>
-      `).join("");
     }
 
-    function selectDoctorForSchedule(doctorId) {
+    function syncScheduleInputsForDay(dayOfWeek) {
+      const dow = Number(dayOfWeek);
+      const found = selectedDoctorScheduleCache.find(s => Number(s.dayOfWeek) === dow);
+      const startEl = document.getElementById("schedStart");
+      const endEl = document.getElementById("schedEnd");
+      const workEl = document.getElementById("schedIsWorking");
+      if (found) {
+        if (startEl) startEl.value = String(found.startTime || "09:00").slice(0, 5);
+        if (endEl) endEl.value = String(found.endTime || "17:00").slice(0, 5);
+        if (workEl) workEl.checked = !!found.isWorkingDay;
+      } else {
+        if (startEl) startEl.value = "09:00";
+        if (endEl) endEl.value = "17:00";
+        if (workEl) workEl.checked = (dow !== 5 && dow !== 6);
+      }
+    }
+
+    function renderDoctorWeeklyScheduleTable(doctorId) {
+      const wrap = document.getElementById("doctorWeeklyScheduleWrap");
+      if (!wrap) return;
+      const selectedDow = Number(document.getElementById("schedDayOfWeek").value);
+      const byDay = new Map(selectedDoctorScheduleCache.map(s => [Number(s.dayOfWeek), s]));
+
+      wrap.innerHTML = `
+        <div style="font-weight:700;font-size:13.5px;margin-bottom:8px;">الجدول الأسبوعي الحالي للطبيب #${doctorId}</div>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>اليوم</th>
+                <th>الحالة</th>
+                <th>ساعات الدوام</th>
+                <th>إجراء</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${[0, 1, 2, 3, 4, 5, 6].map(dow => {
+                const s = byDay.get(dow);
+                const active = s ? !!s.isWorkingDay : false;
+                const hours = s && active ? `${s.startTime} - ${s.endTime}` : "—";
+                const isSelected = dow === selectedDow;
+                return `
+                  <tr class="${isSelected ? "sched-row-selected" : ""}">
+                    <td><strong>${AR_DAY_NAMES[dow]}</strong></td>
+                    <td><span class="pill ${active ? "pill-ok" : "pill-bad"}">${s ? (active ? "يوم عمل" : "إجازة أسبوعية") : "غير مضبوط"}</span></td>
+                    <td style="font-family:monospace;direction:ltr;text-align:right;">${hours}</td>
+                    <td><button type="button" class="btn btn-soft btn-sm" onclick="pickScheduleDay(${dow})">تعديل</button></td>
+                  </tr>
+                `;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    function renderDoctorTimeOffsTable(doctorId) {
+      const wrap = document.getElementById("doctorLeavesWrap");
+      if (!wrap) return;
+      if (!selectedDoctorTimeOffsCache.length) {
+        wrap.innerHTML = `<div style="font-size:13px;color:var(--text-muted);">لا توجد إجازات مسجلة لهذا الطبيب.</div>`;
+        return;
+      }
+      wrap.innerHTML = `
+        <div style="font-weight:700;font-size:13.5px;margin-bottom:8px;">الإجازات المسجلة للطبيب #${doctorId}</div>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>التاريخ</th>
+                <th>الوقت</th>
+                <th>السبب</th>
+                <th>إجراء</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${selectedDoctorTimeOffsCache.map(t => `
+                <tr>
+                  <td style="font-family:monospace;">${t.date}</td>
+                  <td>${t.startTime && t.endTime ? `${t.startTime} - ${t.endTime}` : "اليوم كامل"}</td>
+                  <td>${t.reasonAr || "—"}</td>
+                  <td><button type="button" class="btn btn-danger btn-sm" onclick="deleteDoctorTimeOffAdmin(${doctorId}, ${t.id})">حذف</button></td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    function pickScheduleDay(dow) {
+      const sel = document.getElementById("schedDayOfWeek");
+      if (sel) sel.value = String(dow);
+      onSchedDayChange();
+    }
+
+    function onSchedDayChange() {
+      const dow = Number(document.getElementById("schedDayOfWeek").value);
+      syncScheduleInputsForDay(dow);
+      const doctorId = Number(document.getElementById("schedDoctorId").value);
+      if (doctorId) renderDoctorWeeklyScheduleTable(doctorId);
+    }
+
+    async function onManualDoctorIdChange(val) {
+      const doctorId = Number(val);
+      if (doctorId > 0) {
+        document.getElementById("offDoctorId").value = doctorId;
+        await loadDoctorScheduleDetails(doctorId);
+      }
+    }
+
+    async function loadDoctorScheduleDetails(doctorId) {
+      const wrap = document.getElementById("doctorWeeklyScheduleWrap");
+      const leavesWrap = document.getElementById("doctorLeavesWrap");
+      if (wrap) wrap.innerHTML = `<div style="font-size:13px;color:var(--text-muted);">جاري تحميل جدول الدوام...</div>`;
+      try {
+        const res = await fetch(`${API_BASE}/admin/doctors/${doctorId}/schedule?_t=${Date.now()}`, {
+          headers: { "X-Admin-Key": getAdminKey() },
+          cache: "no-store"
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          if (wrap) wrap.innerHTML = `<div style="font-size:13px;color:var(--danger-fg);">${data.message || "تعذر تحميل جدول الطبيب"}</div>`;
+          if (leavesWrap) leavesWrap.innerHTML = "";
+          return;
+        }
+        selectedDoctorScheduleCache = Array.isArray(data.schedules) ? data.schedules : [];
+        selectedDoctorTimeOffsCache = Array.isArray(data.timeOffs) ? data.timeOffs : [];
+
+        const badgeText = `${data.fullNameAr || ("طبيب #" + doctorId)} (#${doctorId})`;
+        const b1 = document.getElementById("selectedDoctorBadge");
+        const b2 = document.getElementById("offSelectedDoctorBadge");
+        if (b1) { b1.textContent = badgeText; b1.style.display = "inline-block"; }
+        if (b2) { b2.textContent = badgeText; b2.style.display = "inline-block"; }
+
+        syncScheduleInputsForDay(document.getElementById("schedDayOfWeek").value);
+        renderDoctorWeeklyScheduleTable(doctorId);
+        renderDoctorTimeOffsTable(doctorId);
+      } catch (err) {
+        if (wrap) wrap.innerHTML = `<div style="font-size:13px;color:var(--danger-fg);">تعذر الاتصال بالخادم لجلب جدول الطبيب</div>`;
+      }
+    }
+
+    async function selectDoctorForSchedule(doctorId) {
       document.getElementById("schedDoctorId").value = doctorId;
       document.getElementById("offDoctorId").value = doctorId;
-      setDocMsg(`تم تحديد الطبيب رقم #${doctorId} للجدولة والإجازات`);
+      setInlineMsg("schedSaveMsg", "");
+      setInlineMsg("offSaveMsg", "");
+
+      const doc = adminDoctorsCache.find(x => Number(x.id) === Number(doctorId));
+      const label = doc ? `${doc.fullNameAr} (#${doctorId})` : `#${doctorId}`;
+      const b1 = document.getElementById("selectedDoctorBadge");
+      const b2 = document.getElementById("offSelectedDoctorBadge");
+      if (b1) { b1.textContent = label; b1.style.display = "inline-block"; }
+      if (b2) { b2.textContent = label; b2.style.display = "inline-block"; }
+
+      setDocMsg(`تم تحديد الطبيب ${label} للجدولة والإجازات`);
+
+      const card = document.getElementById("scheduleCard");
+      if (card) {
+        card.scrollIntoView({ behavior: "smooth", block: "start" });
+        card.classList.remove("card-focus-highlight");
+        void card.offsetWidth;
+        card.classList.add("card-focus-highlight");
+      }
+
+      await loadDoctorScheduleDetails(doctorId);
     }
 
     async function createDoctorAdmin() {
@@ -1048,49 +1284,90 @@ async function retryWebhook(id) {
       };
       if (!payload.fullNameAr) return setDocMsg("يرجى إدخال اسم الطبيب", true);
 
-      const res = await fetch("http://localhost:5190/api/v1/admin/doctors", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Admin-Key": getAdminKey() },
-        body: JSON.stringify(payload)
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) return setDocMsg(data.message || "فشل إضافة الطبيب", true);
-      document.getElementById("docFullNameAr").value = "";
-      setDocMsg(`تمت إضافة الطبيب (${data.fullNameAr}) برقم #${data.id}`);
-      selectDoctorForSchedule(data.id);
-      await loadDoctorsForAdminClinic();
+      try {
+        const res = await fetch(`${API_BASE}/admin/doctors`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Admin-Key": getAdminKey() },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) return setDocMsg(data.message || "فشل إضافة الطبيب", true);
+        document.getElementById("docFullNameAr").value = "";
+        setDocMsg(`تمت إضافة الطبيب (${data.fullNameAr}) برقم #${data.id}`);
+        await loadDoctorsForAdminClinic();
+        await selectDoctorForSchedule(data.id);
+      } catch (err) {
+        setDocMsg("حدث خطأ أثناء الاتصال بالخادم", true);
+      }
     }
 
     async function saveDoctorScheduleAdmin() {
       const doctorId = Number(document.getElementById("schedDoctorId").value);
-      if (!doctorId) return setDocMsg("يرجى إدخال رقم الطبيب", true);
-      let start = document.getElementById("schedStart").value;
-      let end = document.getElementById("schedEnd").value;
-      if (start.length === 5) start += ":00";
-      if (end.length === 5) end += ":00";
+      if (!doctorId) {
+        setInlineMsg("schedSaveMsg", "يرجى تحديد الطبيب أولاً", true);
+        return setDocMsg("يرجى إدخال رقم الطبيب", true);
+      }
 
+      const isWorkingDay = !!document.getElementById("schedIsWorking").checked;
+      const rawStart = document.getElementById("schedStart").value;
+      const rawEnd = document.getElementById("schedEnd").value;
+      if (isWorkingDay && (!rawStart || !rawEnd)) {
+        setInlineMsg("schedSaveMsg", "يرجى تحديد ساعة البداية والنهاية", true);
+        return setDocMsg("يرجى تحديد ساعة البداية والنهاية", true);
+      }
+
+      const start = normalizeTimeSpan(rawStart, "09:00:00");
+      const end = normalizeTimeSpan(rawEnd, "17:00:00");
+      if (isWorkingDay && start >= end) {
+        setInlineMsg("schedSaveMsg", "ساعة البداية يجب أن تكون قبل ساعة النهاية", true);
+        return setDocMsg("ساعة البداية يجب أن تكون قبل ساعة النهاية", true);
+      }
+
+      const dayOfWeek = Number(document.getElementById("schedDayOfWeek").value);
       const payload = {
-        dayOfWeek: Number(document.getElementById("schedDayOfWeek").value),
+        dayOfWeek,
         startTime: start,
         endTime: end,
         breakStart: null,
         breakEnd: null,
-        isWorkingDay: document.getElementById("schedIsWorking").checked
+        isWorkingDay
       };
-      const res = await fetch(`http://localhost:5190/api/v1/admin/doctors/${doctorId}/schedule`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json", "X-Admin-Key": getAdminKey() },
-        body: JSON.stringify(payload)
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) return setDocMsg(data.message || "فشل حفظ جدول الدوام", true);
-      setDocMsg(`تم حفظ جدول الدوام للطبيب #${doctorId}`);
+
+      const btn = document.getElementById("saveScheduleBtn");
+      if (btn) btn.disabled = true;
+      setInlineMsg("schedSaveMsg", "جاري الحفظ...", false);
+
+      try {
+        const res = await fetch(`${API_BASE}/admin/doctors/${doctorId}/schedule`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json", "X-Admin-Key": getAdminKey() },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const errMsg = data.message || "فشل حفظ جدول الدوام";
+          setInlineMsg("schedSaveMsg", errMsg, true);
+          return setDocMsg(errMsg, true);
+        }
+        const okMsg = `تم حفظ دوام ${AR_DAY_NAMES[dayOfWeek]} للطبيب #${doctorId} بنجاح`;
+        setInlineMsg("schedSaveMsg", okMsg, false);
+        setDocMsg(okMsg, false);
+        await loadDoctorScheduleDetails(doctorId);
+      } catch (err) {
+        setInlineMsg("schedSaveMsg", "تعذر الاتصال بالخادم أثناء حفظ الجدول", true);
+        setDocMsg("تعذر الاتصال بالخادم أثناء حفظ الجدول", true);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     }
 
     async function addDoctorTimeOffAdmin() {
       const doctorId = Number(document.getElementById("offDoctorId").value);
       const date = document.getElementById("offDate").value;
-      if (!doctorId || !date) return setDocMsg("يرجى تحديد الطبيب والتاريخ", true);
+      if (!doctorId || !date) {
+        setInlineMsg("offSaveMsg", "يرجى تحديد الطبيب والتاريخ", true);
+        return setDocMsg("يرجى تحديد الطبيب والتاريخ", true);
+      }
 
       const payload = {
         date,
@@ -1098,15 +1375,48 @@ async function retryWebhook(id) {
         endTime: null,
         reasonAr: document.getElementById("offReason").value.trim() || null
       };
-      const res = await fetch(`http://localhost:5190/api/v1/admin/doctors/${doctorId}/time-off`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Admin-Key": getAdminKey() },
-        body: JSON.stringify(payload)
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) return setDocMsg(data.message || "فشل إضافة الإجازة", true);
-      document.getElementById("offReason").value = "";
-      setDocMsg(`تم تسجيل الإجازة للطبيب #${doctorId} بتاريخ ${date}`);
+
+      const btn = document.getElementById("addTimeOffBtn");
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch(`${API_BASE}/admin/doctors/${doctorId}/time-off`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Admin-Key": getAdminKey() },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const errMsg = data.message || "فشل إضافة الإجازة";
+          setInlineMsg("offSaveMsg", errMsg, true);
+          return setDocMsg(errMsg, true);
+        }
+        document.getElementById("offReason").value = "";
+        const okMsg = `تم تسجيل الإجازة للطبيب #${doctorId} بتاريخ ${date}`;
+        setInlineMsg("offSaveMsg", okMsg, false);
+        setDocMsg(okMsg, false);
+        await loadDoctorScheduleDetails(doctorId);
+      } catch (err) {
+        setInlineMsg("offSaveMsg", "تعذر الاتصال بالخادم", true);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function deleteDoctorTimeOffAdmin(doctorId, timeOffId) {
+      try {
+        const res = await fetch(`${API_BASE}/admin/doctors/${doctorId}/time-off/${timeOffId}`, {
+          method: "DELETE",
+          headers: { "X-Admin-Key": getAdminKey() }
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return setInlineMsg("offSaveMsg", data.message || "فشل حذف الإجازة", true);
+        }
+        setInlineMsg("offSaveMsg", "تم حذف الإجازة بنجاح", false);
+        await loadDoctorScheduleDetails(doctorId);
+      } catch (err) {
+        setInlineMsg("offSaveMsg", "تعذر الاتصال بالخادم", true);
+      }
     }</script>
 </body>
 </html>

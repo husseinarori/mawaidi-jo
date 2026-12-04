@@ -20,6 +20,31 @@ class JsonHelper {
     return fallback;
   }
 
+  static int? nullableInt(Map<String, dynamic> map, List<String> keys) {
+    for (final k in keys) {
+      final v = map[k];
+      if (v is int) return v;
+      if (v is num) return v.toInt();
+      if (v != null) {
+        final parsed = int.tryParse(v.toString());
+        if (parsed != null) return parsed;
+      }
+    }
+    return null;
+  }
+
+  static double? nullableDbl(Map<String, dynamic> map, List<String> keys) {
+    for (final k in keys) {
+      final v = map[k];
+      if (v == null) continue;
+      if (v is double) return v;
+      if (v is num) return v.toDouble();
+      final parsed = double.tryParse(v.toString());
+      if (parsed != null) return parsed;
+    }
+    return null;
+  }
+
   static double dbl(Map<String, dynamic> map, List<String> keys, {double fallback = 0.0}) {
     for (final k in keys) {
       final v = map[k];
@@ -118,6 +143,7 @@ class DoctorItem {
   final String clinicNameAr;
   final String clinicAddressAr;
   final String clinicPhone;
+  final String? clinicGoogleMapsUrl;
   final int specialtyId;
   final String specialtyNameAr;
   final String specialtyNameEn;
@@ -125,6 +151,11 @@ class DoctorItem {
   final String titleAr;
   final double consultationFeeJod;
   final int slotDurationMinutes;
+  final String bioAr;
+  final int? experienceYears;
+  final String photoUrl;
+  final int reviewsCount;
+  final double? averageRating;
   final List<DoctorScheduleItem> schedules;
 
   const DoctorItem({
@@ -133,6 +164,7 @@ class DoctorItem {
     required this.clinicNameAr,
     this.clinicAddressAr = '',
     this.clinicPhone = '',
+    this.clinicGoogleMapsUrl,
     required this.specialtyId,
     required this.specialtyNameAr,
     this.specialtyNameEn = '',
@@ -140,6 +172,11 @@ class DoctorItem {
     required this.titleAr,
     required this.consultationFeeJod,
     required this.slotDurationMinutes,
+    this.bioAr = '',
+    this.experienceYears,
+    this.photoUrl = '',
+    this.reviewsCount = 0,
+    this.averageRating,
     this.schedules = const [],
   });
 
@@ -160,6 +197,7 @@ class DoctorItem {
       clinicNameAr: JsonHelper.str(json, ['clinicNameAr', 'ClinicNameAr']),
       clinicAddressAr: JsonHelper.str(json, ['clinicAddressAr', 'ClinicAddressAr']),
       clinicPhone: JsonHelper.str(json, ['clinicPhone', 'ClinicPhone']),
+      clinicGoogleMapsUrl: json['clinicGoogleMapsUrl']?.toString(),
       specialtyId: JsonHelper.integer(json, ['specialtyId', 'SpecialtyId']),
       specialtyNameAr: JsonHelper.str(json, ['specialtyNameAr', 'SpecialtyNameAr']),
       specialtyNameEn: JsonHelper.str(json, ['specialtyNameEn', 'SpecialtyNameEn']),
@@ -167,6 +205,11 @@ class DoctorItem {
       titleAr: JsonHelper.str(json, ['titleAr', 'TitleAr']),
       consultationFeeJod: JsonHelper.dbl(json, ['consultationFeeJod', 'ConsultationFeeJod']),
       slotDurationMinutes: JsonHelper.integer(json, ['slotDurationMinutes', 'SlotDurationMinutes'], fallback: 30),
+      bioAr: JsonHelper.str(json, ['bioAr', 'BioAr']),
+      experienceYears: JsonHelper.nullableInt(json, ['experienceYears', 'ExperienceYears']),
+      photoUrl: JsonHelper.str(json, ['photoUrl', 'PhotoUrl']),
+      reviewsCount: JsonHelper.integer(json, ['reviewsCount', 'ReviewsCount']),
+      averageRating: JsonHelper.nullableDbl(json, ['averageRating', 'AverageRating']),
       schedules: list,
     );
   }
@@ -227,8 +270,10 @@ class ClinicSummary {
 
 class ClinicDetails extends ClinicSummary {
   final int maxPatientsPerHour;
+  final int reviewsCount;
   final List<Specialty> specialties;
   final List<DoctorItem> doctors;
+  final List<ClinicTreatmentItem> treatments;
 
   const ClinicDetails({
     required super.id,
@@ -246,8 +291,10 @@ class ClinicDetails extends ClinicSummary {
     required super.autoApproveBookings,
     required super.doctorsCount,
     required this.maxPatientsPerHour,
+    this.reviewsCount = 0,
     required this.specialties,
     required this.doctors,
+    this.treatments = const [],
   });
 
   factory ClinicDetails.fromJson(Map<String, dynamic> json) {
@@ -262,6 +309,12 @@ class ClinicDetails extends ClinicSummary {
     if (json['doctors'] is List) {
       for (final d in json['doctors'] as List) {
         if (d is Map<String, dynamic>) docs.add(DoctorItem.fromJson(d));
+      }
+    }
+    final trs = <ClinicTreatmentItem>[];
+    if (json['treatments'] is List) {
+      for (final t in json['treatments'] as List) {
+        if (t is Map<String, dynamic>) trs.add(ClinicTreatmentItem.fromJson(t));
       }
     }
     return ClinicDetails(
@@ -280,8 +333,10 @@ class ClinicDetails extends ClinicSummary {
       autoApproveBookings: base.autoApproveBookings,
       doctorsCount: base.doctorsCount,
       maxPatientsPerHour: JsonHelper.integer(json, ['maxPatientsPerHour']),
+      reviewsCount: JsonHelper.integer(json, ['reviewsCount', 'ReviewsCount']),
       specialties: specs,
       doctors: docs,
+      treatments: trs,
     );
   }
 }
@@ -563,4 +618,127 @@ class PatientNotificationItem {
         isRead: JsonHelper.flag(json, ['isRead']),
         createdAt: JsonHelper.str(json, ['createdAt']),
       );
+}
+
+class ClinicTreatmentItem {
+  final int id;
+  final int clinicId;
+  final String nameAr;
+  final String nameEn;
+  final String categoryAr;
+  final String categoryEn;
+  final String descriptionAr;
+  final String descriptionEn;
+  final double? priceJod;
+  final int? durationMinutes;
+  final bool isAvailable;
+
+  const ClinicTreatmentItem({
+    required this.id,
+    required this.clinicId,
+    required this.nameAr,
+    this.nameEn = '',
+    this.categoryAr = '',
+    this.categoryEn = '',
+    this.descriptionAr = '',
+    this.descriptionEn = '',
+    this.priceJod,
+    this.durationMinutes,
+    this.isAvailable = true,
+  });
+
+  String displayName(String lang) => (lang == 'en' && nameEn.isNotEmpty) ? nameEn : nameAr;
+  String displayCategory(String lang) => (lang == 'en' && categoryEn.isNotEmpty) ? categoryEn : categoryAr;
+  String displayDescription(String lang) => (lang == 'en' && descriptionEn.isNotEmpty) ? descriptionEn : descriptionAr;
+
+  factory ClinicTreatmentItem.fromJson(Map<String, dynamic> json) => ClinicTreatmentItem(
+        id: JsonHelper.integer(json, ['id', 'Id']),
+        clinicId: JsonHelper.integer(json, ['clinicId', 'ClinicId']),
+        nameAr: JsonHelper.str(json, ['nameAr', 'NameAr']),
+        nameEn: JsonHelper.str(json, ['nameEn', 'NameEn']),
+        categoryAr: JsonHelper.str(json, ['categoryAr', 'CategoryAr']),
+        categoryEn: JsonHelper.str(json, ['categoryEn', 'CategoryEn']),
+        descriptionAr: JsonHelper.str(json, ['descriptionAr', 'DescriptionAr']),
+        descriptionEn: JsonHelper.str(json, ['descriptionEn', 'DescriptionEn']),
+        priceJod: JsonHelper.nullableDbl(json, ['priceJod', 'PriceJod']),
+        durationMinutes: JsonHelper.nullableInt(json, ['durationMinutes', 'DurationMinutes']),
+        isAvailable: JsonHelper.flag(json, ['isAvailable', 'IsAvailable'], fallback: true),
+      );
+}
+
+class ClinicReviewItem {
+  final int id;
+  final int clinicId;
+  final int? doctorId;
+  final String? doctorNameAr;
+  final String reviewerName;
+  final int rating;
+  final String? comment;
+  final String createdAt;
+  final bool isOwnedByCaller;
+
+  const ClinicReviewItem({
+    required this.id,
+    required this.clinicId,
+    this.doctorId,
+    this.doctorNameAr,
+    required this.reviewerName,
+    required this.rating,
+    this.comment,
+    required this.createdAt,
+    this.isOwnedByCaller = false,
+  });
+
+  factory ClinicReviewItem.fromJson(Map<String, dynamic> json) => ClinicReviewItem(
+        id: JsonHelper.integer(json, ['id', 'Id']),
+        clinicId: JsonHelper.integer(json, ['clinicId', 'ClinicId']),
+        doctorId: JsonHelper.nullableInt(json, ['doctorId', 'DoctorId']),
+        doctorNameAr: json['doctorNameAr']?.toString() ?? json['DoctorNameAr']?.toString(),
+        reviewerName: JsonHelper.str(json, ['reviewerName', 'ReviewerName'], fallback: 'مراجع'),
+        rating: JsonHelper.integer(json, ['rating', 'Rating'], fallback: 5),
+        comment: json['comment']?.toString() ?? json['Comment']?.toString(),
+        createdAt: JsonHelper.str(json, ['createdAt', 'CreatedAt']),
+        isOwnedByCaller: JsonHelper.flag(json, ['isOwnedByCaller', 'IsOwnedByCaller']),
+      );
+}
+
+class ReviewsSummary {
+  final double averageRating;
+  final int totalReviews;
+  final Map<int, int> distribution;
+  final List<ClinicReviewItem> reviews;
+
+  const ReviewsSummary({
+    required this.averageRating,
+    required this.totalReviews,
+    required this.distribution,
+    required this.reviews,
+  });
+
+  int countForStars(int stars) => distribution[stars] ?? 0;
+
+  factory ReviewsSummary.fromJson(Map<String, dynamic> json) {
+    final dist = <int, int>{5: 0, 4: 0, 3: 0, 2: 0, 1: 0};
+    final rawDist = json['distribution'] ?? json['Distribution'];
+    if (rawDist is Map) {
+      rawDist.forEach((k, v) {
+        final star = int.tryParse(k.toString());
+        final count = v is int ? v : int.tryParse(v.toString()) ?? 0;
+        if (star != null && dist.containsKey(star)) dist[star] = count;
+      });
+    }
+    final list = <ClinicReviewItem>[];
+    final rawList = json['reviews'] ?? json['Reviews'];
+    if (rawList is List) {
+      for (final item in rawList) {
+        if (item is Map<String, dynamic>) list.add(ClinicReviewItem.fromJson(item));
+      }
+    }
+    return ReviewsSummary(
+      averageRating: JsonHelper.dbl(json, ['averageRating', 'AverageRating']),
+      totalReviews: JsonHelper.integer(json, ['totalReviews', 'TotalReviews']),
+      distribution: dist,
+      reviews: list,
+    );
+  }
 }

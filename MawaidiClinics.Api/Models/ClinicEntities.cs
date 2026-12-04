@@ -99,6 +99,11 @@ public class Doctor
     public int SlotDurationMinutes { get; set; } = 30;
     [MaxLength(100)]
     public string? ExternalClinicDoctorId { get; set; }
+    [MaxLength(1000)]
+    public string? BioAr { get; set; }
+    public int? ExperienceYears { get; set; }
+    [MaxLength(500)]
+    public string? PhotoUrl { get; set; }
     public bool IsActive { get; set; } = true;
 
     public ICollection<DoctorSchedule> Schedules { get; set; } = new List<DoctorSchedule>();
@@ -254,5 +259,66 @@ public class PatientNotification
     [MaxLength(40)]
     public string? BookingReference { get; set; }
     public bool IsRead { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public class ClinicUser
+{
+    public int Id { get; set; }
+    public int ClinicId { get; set; }
+    public Clinic? Clinic { get; set; }
+    [Required, MaxLength(150)]
+    public string FullName { get; set; } = string.Empty;
+    [Required, MaxLength(150)]
+    public string UsernameOrEmail { get; set; } = string.Empty;
+    [Required, MaxLength(200)]
+    public string PasswordHash { get; set; } = string.Empty;
+    [Required, MaxLength(30)]
+    public string Role { get; set; } = "Receptionist";
+    public bool IsActive { get; set; } = true;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public class ClinicReview
+{
+    public int Id { get; set; }
+    public int ClinicId { get; set; }
+    public Clinic? Clinic { get; set; }
+    public int? DoctorId { get; set; }
+    public Doctor? Doctor { get; set; }
+    public int? PatientAccountId { get; set; }
+    [Required, MaxLength(150)]
+    public string ReviewerName { get; set; } = string.Empty;
+    [Required, MaxLength(20)]
+    public string PatientPhone { get; set; } = string.Empty;
+    [Range(1, 5)]
+    public int Rating { get; set; }
+    [MaxLength(1000)]
+    public string? Comment { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? UpdatedAt { get; set; }
+}
+
+public class ClinicTreatment
+{
+    public int Id { get; set; }
+    public int ClinicId { get; set; }
+    public Clinic? Clinic { get; set; }
+    [Required, MaxLength(150)]
+    public string NameAr { get; set; } = string.Empty;
+    [MaxLength(150)]
+    public string? NameEn { get; set; }
+    [MaxLength(120)]
+    public string? CategoryAr { get; set; }
+    [MaxLength(120)]
+    public string? CategoryEn { get; set; }
+    [MaxLength(600)]
+    public string? DescriptionAr { get; set; }
+    [MaxLength(600)]
+    public string? DescriptionEn { get; set; }
+    [Column(TypeName = "decimal(10,2)")]
+    public decimal? PriceJod { get; set; }
+    public int? DurationMinutes { get; set; }
+    public bool IsAvailable { get; set; } = true;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }

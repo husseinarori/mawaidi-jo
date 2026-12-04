@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/l10n/app_strings.dart';
+import '../../core/services/external_actions.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/mwd_widgets.dart';
 import '../../data/models/patient_models.dart';
@@ -181,7 +182,17 @@ class _AppointmentDetailsScreenState extends State<AppointmentDetailsScreen> {
   Widget build(BuildContext context) {
     final lang = widget.appState.lang;
     return Scaffold(
-      appBar: AppBar(title: Text(AppStrings.tr(lang, 'تفاصيل الموعد', 'Appointment Details'))),
+      appBar: AppBar(
+        title: Text(AppStrings.tr(lang, 'تفاصيل الموعد', 'Appointment Details')),
+        actions: [
+          if (_details != null)
+            IconButton(
+              onPressed: () => ExternalActions.shareAppointmentSummary(context, _details!, lang),
+              icon: const Icon(Icons.share_outlined),
+              tooltip: AppStrings.tr(lang, 'مشاركة ملخص الموعد', 'Share Summary'),
+            ),
+        ],
+      ),
       body: _loading
           ? const MwdListSkeleton(count: 3)
           : _error != null
@@ -239,18 +250,26 @@ class _AppointmentDetailsScreenState extends State<AppointmentDetailsScreen> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: OutlinedButton.icon(
-                            onPressed: () {
-                              final summary = '${_details!.clinicNameAr} (${_details!.doctorNameAr}) - ${_details!.appointmentDate} ${_details!.startTime} [${_details!.bookingReference}]';
-                              Clipboard.setData(ClipboardData(text: summary));
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text(AppStrings.tr(lang, 'تم نسخ تفاصيل الموعد للتقويم', 'Appointment summary copied'))),
-                              );
-                            },
-                            icon: const Icon(Icons.event_note_outlined, size: 18),
-                            label: Text(AppStrings.tr(lang, 'نسخ للتقويم', 'Copy for Calendar')),
+                            onPressed: () => ExternalActions.shareAppointmentSummary(context, _details!, lang),
+                            icon: const Icon(Icons.share_outlined, size: 18),
+                            label: Text(AppStrings.tr(lang, 'مشاركة الموعد', 'Share Summary')),
                           ),
                         ),
                       ],
+                    ),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          Clipboard.setData(ClipboardData(text: ExternalActions.buildAppointmentShareText(_details!, lang)));
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text(AppStrings.tr(lang, 'تم نسخ تفاصيل الموعد للتقويم', 'Appointment summary copied'))),
+                          );
+                        },
+                        icon: const Icon(Icons.event_note_outlined, size: 18),
+                        label: Text(AppStrings.tr(lang, 'نسخ للتقويم', 'Copy for Calendar')),
+                      ),
                     ),
                     if (_details!.canModify) ...[
                       const SizedBox(height: 10),

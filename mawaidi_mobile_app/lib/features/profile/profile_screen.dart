@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/mwd_widgets.dart';
 import '../../data/services/api_client.dart';
 import '../../state/app_state.dart';
 import '../auth/patient_auth_screen.dart';
@@ -21,6 +22,7 @@ class ProfileScreen extends StatelessWidget {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialog) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(MwdRadius.lg)),
           title: Text(AppStrings.tr(lang, 'تعديل الملف الشخصي', 'Edit Profile')),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -59,6 +61,7 @@ class ProfileScreen extends StatelessWidget {
                         if (ctx.mounted) setDialog(() => saving = false);
                       }
                     },
+              style: FilledButton.styleFrom(minimumSize: const Size(88, 42)),
               child: Text(AppStrings.tr(lang, 'حفظ', 'Save')),
             ),
           ],
@@ -70,13 +73,18 @@ class ProfileScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final lang = appState.lang;
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    final trailingArrow = Icon(
+      isRtl ? Icons.chevron_left_rounded : Icons.chevron_right_rounded,
+      color: MwdColors.textMuted,
+    );
     final displayName = appState.savedName.isNotEmpty
         ? appState.savedName
         : AppStrings.tr(lang, 'زائر مواعيدي', 'Mawaidi Guest');
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(AppStrings.tr(lang, 'حسابي', 'My Profile')),
+        title: Text(AppStrings.tr(lang, 'حسابي', 'My Account')),
         actions: [
           IconButton(
             onPressed: () => Navigator.push(
@@ -90,81 +98,134 @@ class ProfileScreen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(18),
-              child: Column(
-                children: [
-                  Row(
-                    children: [
-                      CircleAvatar(
-                        radius: 30,
-                        backgroundColor: MwdColors.primarySoft,
-                        child: Text(
-                          displayName.characters.first,
-                          style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: MwdColors.primary),
+          // Profile Header Card
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: MwdColors.surface,
+              borderRadius: BorderRadius.circular(MwdRadius.xl),
+              border: Border.all(color: MwdColors.border),
+              boxShadow: MwdShadows.card,
+            ),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 64,
+                      height: 64,
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: [MwdColors.primary, MwdColors.primaryDark],
                         ),
+                        shape: BoxShape.circle,
                       ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(displayName, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
-                            if (appState.savedPhone.isNotEmpty)
-                              Text(appState.savedPhone, style: const TextStyle(color: MwdColors.textSecondary)),
-                            if (appState.savedEmail.isNotEmpty)
-                              Text(appState.savedEmail, style: const TextStyle(fontSize: 12.5, color: MwdColors.textMuted)),
+                      alignment: Alignment.center,
+                      child: Text(
+                        displayName.characters.first,
+                        style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: Colors.white),
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            displayName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 17.5, fontWeight: FontWeight.w800, color: MwdColors.text),
+                          ),
+                          if (appState.savedPhone.isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              AppStrings.ltrIsolate(appState.savedPhone),
+                              style: const TextStyle(color: MwdColors.textSecondary, fontWeight: FontWeight.w600),
+                            ),
                           ],
-                        ),
+                          if (appState.savedEmail.isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              appState.savedEmail,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 12, color: MwdColors.textMuted),
+                            ),
+                          ],
+                        ],
                       ),
-                      IconButton(
-                        onPressed: () => _openEditDialog(context),
-                        icon: const Icon(Icons.edit_outlined),
+                    ),
+                    IconButton.filledTonal(
+                      onPressed: () => _openEditDialog(context),
+                      style: IconButton.styleFrom(
+                        backgroundColor: MwdColors.primarySoft,
+                        foregroundColor: MwdColors.primary,
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      _ProfileMetric(
+                      icon: const Icon(Icons.edit_outlined, size: 19),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      child: MwdInfoMetricBox(
                         label: AppStrings.tr(lang, 'مواعيدي', 'Bookings'),
                         value: '${appState.myAppointments.length}',
                       ),
-                      _ProfileMetric(
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: MwdInfoMetricBox(
                         label: AppStrings.tr(lang, 'المفضلة', 'Favorites'),
-                        value: '${appState.favoriteIds.length}',
+                        value: '${appState.favoriteIds.length + appState.favoriteDoctorIds.length}',
                       ),
-                      _ProfileMetric(
-                        label: AppStrings.tr(lang, 'التنبيهات', 'Unread'),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: MwdInfoMetricBox(
+                        label: AppStrings.tr(lang, 'الإشعارات', 'Unread'),
                         value: '${appState.unreadNotificationsCount}',
                       ),
-                    ],
-                  ),
-                ],
-              ),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
+
           if (!appState.isAuthenticated) ...[
             const SizedBox(height: 14),
-            Card(
-              color: MwdColors.primarySoft,
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      AppStrings.tr(lang, 'فعّل حسابك لمزامنة بياناتك', 'Sign In to Sync Your Account'),
-                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [MwdColors.primarySoft, MwdColors.turquoiseSoft],
+                ),
+                borderRadius: BorderRadius.circular(MwdRadius.lg),
+                border: Border.all(color: MwdColors.okBorder),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    AppStrings.tr(lang, 'فعّل حسابك لمزامنة بياناتك', 'Sign In to Sync Your Account'),
+                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: MwdColors.text),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    AppStrings.tr(
+                      lang,
+                      'احفظ عياداتك المفضلة وتابع إشعارات المواعيد من أي جهاز.',
+                      'Sync favorites and receive real-time clinic notifications across devices.',
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      AppStrings.tr(lang, 'احفظ عياداتك المفضلة وتابع إشعارات العيادات من أي جهاز.', 'Sync favorites and receive clinic status notifications.'),
-                      style: const TextStyle(fontSize: 13, color: MwdColors.textSecondary),
-                    ),
-                    const SizedBox(height: 12),
-                    FilledButton(
+                    style: const TextStyle(fontSize: 13, color: MwdColors.textSecondary),
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
                       onPressed: () => Navigator.push(
                         context,
                         MaterialPageRoute(
@@ -173,33 +234,40 @@ class ProfileScreen extends StatelessWidget {
                       ),
                       child: Text(AppStrings.tr(lang, 'تسجيل الدخول / إنشاء حساب', 'Sign In / Register')),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ],
+
           const SizedBox(height: 16),
-          Card(
+          Container(
+            decoration: BoxDecoration(
+              color: MwdColors.surface,
+              borderRadius: BorderRadius.circular(MwdRadius.lg),
+              border: Border.all(color: MwdColors.border),
+              boxShadow: MwdShadows.card,
+            ),
             child: Column(
               children: [
                 ListTile(
                   leading: const Icon(Icons.calendar_month_outlined, color: MwdColors.primary),
-                  title: Text(AppStrings.tr(lang, 'مواعيدي', 'My Appointments')),
-                  trailing: const Icon(Icons.chevron_right_rounded),
+                  title: Text(AppStrings.tr(lang, 'مواعيدي', 'My Appointments'), style: const TextStyle(fontWeight: FontWeight.w700)),
+                  trailing: trailingArrow,
                   onTap: () => appState.setTab(2),
                 ),
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.favorite_outline_rounded, color: MwdColors.primary),
-                  title: Text(AppStrings.tr(lang, 'العيادات المفضلة', 'Favorites')),
-                  trailing: const Icon(Icons.chevron_right_rounded),
+                  title: Text(AppStrings.tr(lang, 'المفضلة', 'Favorites'), style: const TextStyle(fontWeight: FontWeight.w700)),
+                  trailing: trailingArrow,
                   onTap: () => appState.setTab(3),
                 ),
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.notifications_outlined, color: MwdColors.primary),
-                  title: Text(AppStrings.tr(lang, 'الإشعارات', 'Notifications')),
-                  trailing: const Icon(Icons.chevron_right_rounded),
+                  title: Text(AppStrings.tr(lang, 'مركز الإشعارات', 'Notifications'), style: const TextStyle(fontWeight: FontWeight.w700)),
+                  trailing: trailingArrow,
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(builder: (_) => NotificationsScreen(appState: appState)),
@@ -207,9 +275,23 @@ class ProfileScreen extends StatelessWidget {
                 ),
                 const Divider(height: 1),
                 ListTile(
+                  leading: const Icon(Icons.language_rounded, color: MwdColors.primary),
+                  title: Text(AppStrings.tr(lang, 'لغة التطبيق', 'Language'), style: const TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: Text(lang == 'ar' ? 'العربية (RTL)' : 'English (LTR)'),
+                  trailing: SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(value: 'ar', label: Text('ع')),
+                      ButtonSegment(value: 'en', label: Text('EN')),
+                    ],
+                    selected: {lang},
+                    onSelectionChanged: (sel) => appState.setLanguage(sel.first),
+                  ),
+                ),
+                const Divider(height: 1),
+                ListTile(
                   leading: const Icon(Icons.settings_outlined, color: MwdColors.primary),
-                  title: Text(AppStrings.tr(lang, 'الإعدادات', 'Settings')),
-                  trailing: const Icon(Icons.chevron_right_rounded),
+                  title: Text(AppStrings.tr(lang, 'إعدادات الحساب والخصوصية', 'Account Settings'), style: const TextStyle(fontWeight: FontWeight.w700)),
+                  trailing: trailingArrow,
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(builder: (_) => SettingsScreen(appState: appState)),
@@ -230,33 +312,6 @@ class ProfileScreen extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _ProfileMetric extends StatelessWidget {
-  final String label;
-  final String value;
-  const _ProfileMetric({required this.label, required this.value});
-
-  @override
-  Widget build(BuildContext context) {
-    return Expanded(
-      child: Container(
-        margin: const EdgeInsets.symmetric(horizontal: 4),
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        decoration: BoxDecoration(
-          color: MwdColors.surfaceSubtle,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: MwdColors.border),
-        ),
-        child: Column(
-          children: [
-            Text(value, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: MwdColors.primary)),
-            Text(label, style: const TextStyle(fontSize: 11.5, color: MwdColors.textMuted)),
-          ],
-        ),
       ),
     );
   }

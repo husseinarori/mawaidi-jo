@@ -9,6 +9,7 @@ class SessionService {
   static const _kLang = 'mwd_patient_lang';
   static const _kNotifEnabled = 'mwd_notif_enabled';
   static const _kFavIds = 'mwd_local_fav_clinic_ids';
+  static const _kFavDocIds = 'mwd_local_fav_doctor_ids';
 
   Future<String?> getToken() async {
     final prefs = await SharedPreferences.getInstance();
@@ -82,6 +83,17 @@ class SessionService {
   Future<void> setLocalFavoriteIds(Set<int> ids) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setStringList(_kFavIds, ids.map((e) => e.toString()).toList());
+  }
+
+  Future<Set<int>> getLocalFavoriteDoctorIds() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getStringList(_kFavDocIds) ?? const [];
+    return raw.map(int.tryParse).whereType<int>().toSet();
+  }
+
+  Future<void> setLocalFavoriteDoctorIds(Set<int> ids) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_kFavDocIds, ids.map((e) => e.toString()).toList());
   }
 
   Future<void> clearAuth() async {
