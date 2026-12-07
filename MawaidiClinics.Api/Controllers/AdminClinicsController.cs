@@ -21,9 +21,13 @@ public class AdminClinicsController : ControllerBase
 
     private bool IsAuthorized()
     {
-        var expectedKey = _config["AdminApiKey"] ?? "mawaidi_admin_secret_2026";
+        var expectedKey = _config["AdminApiKey"];
+        if (string.IsNullOrWhiteSpace(expectedKey))
+            return false;
+
         var providedKey = Request.Headers["X-Admin-Key"].ToString();
-        return !string.IsNullOrWhiteSpace(providedKey) && providedKey == expectedKey;
+        return !string.IsNullOrWhiteSpace(providedKey) &&
+               string.Equals(providedKey, expectedKey, StringComparison.Ordinal);
     }
 
     public record CreateDoctorRequest(

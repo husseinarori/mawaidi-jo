@@ -96,6 +96,7 @@ public class ClinicIntegrationController : ControllerBase
             return Unauthorized(new { message = "مفتاح API غير صالح" });
 
         var query = _db.Appointments
+            .AsNoTracking()
             .Include(a => a.Doctor)
             .Where(a => a.ClinicId == clinic.Id);
 
@@ -175,6 +176,7 @@ public class ClinicIntegrationController : ControllerBase
             return Unauthorized(new { message = "مفتاح API غير صالح" });
 
         var logs = await _db.WebhookDeliveryLogs
+            .AsNoTracking()
             .Where(l => l.ClinicId == clinic.Id)
             .OrderByDescending(l => l.Id)
             .Take(50)

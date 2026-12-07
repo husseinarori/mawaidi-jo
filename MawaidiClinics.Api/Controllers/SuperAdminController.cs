@@ -34,6 +34,7 @@ public class SuperAdminController : ControllerBase
         var failedWebhooks = await _db.WebhookDeliveryLogs.CountAsync(l => !l.IsSuccess, ct);
 
         var recentAppointments = await _db.Appointments
+            .AsNoTracking()
             .Include(a => a.Clinic)
             .Include(a => a.Doctor)
             .OrderByDescending(a => a.Id)
@@ -70,6 +71,8 @@ public class SuperAdminController : ControllerBase
     public async Task<ActionResult<List<AdminClinicListItemDto>>> GetClinics(CancellationToken ct)
     {
         var clinics = await _db.Clinics
+            .AsNoTracking()
+            .AsSplitQuery()
             .Include(c => c.CityArea)
             .Include(c => c.Doctors)
             .Include(c => c.Appointments)
@@ -249,10 +252,36 @@ public class SuperAdminController : ControllerBase
     }
 
     [HttpGet("users")]
-public async Task<ActionResult<List<PatientAdminSummaryDto>>> GetPatients([FromQuery] string? search, CancellationToken ct)
+    public async Task<ActionResult<List<PatientAdminSummaryDto>>> GetPatients(
+        [FromQuery] string? search,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 100,
+        CancellationToken ct = default)
     {
-        var appointments = await _db.Appointments.ToListAsync(ct);
-        var blockedMap = await _db.BlockedPatients.ToDictionaryAsync(b => b.PatientPhone, ct);
+        var query = _db.Appointments.AsNoTracking().AsQueryable();
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim();
+            query = query.Where(a => a.PatientName.Contains(term) || a.PatientPhone.Contains(term));
+        }
+
+        var appointments = await query
+            .Select(a => new
+            {
+                a.Id,
+                a.PatientPhone,
+                a.PatientName,
+                a.Status,
+                a.AppointmentDate
+            })
+            .ToListAsync(ct);
+
+        var blockedMap = await _db.BlockedPatients
+            .AsNoTracking()
+            .ToDictionaryAsync(b => b.PatientPhone, ct);
+
+        var safePage = Math.Max(1, page);
+        var safeSize = Math.Clamp(pageSize, 1, 500);
 
         var grouped = appointments
             .GroupBy(a => a.PatientPhone)
@@ -281,17 +310,14 @@ public async Task<ActionResult<List<PatientAdminSummaryDto>>> GetPatients([FromQ
                     BlockReason: blockInfo?.ReasonAr,
                     LastAppointmentDate: lastDate
                 );
-            });
+            })
+            .OrderByDescending(p => p.IsHighRisk)
+            .ThenByDescending(p => p.TotalAppointments)
+            .Skip((safePage - 1) * safeSize)
+            .Take(safeSize)
+            .ToList();
 
-        if (!string.IsNullOrWhiteSpace(search))
-        {
-            var term = search.Trim();
-            grouped = grouped.Where(p =>
-                p.PatientName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-                p.PatientPhone.Contains(term));
-        }
-
-        return Ok(grouped.OrderByDescending(p => p.IsHighRisk).ThenByDescending(p => p.TotalAppointments).ToList());
+        return Ok(grouped);
     }
 
     [HttpPost("users/block")]
@@ -334,9 +360,12 @@ public async Task<ActionResult<List<PatientAdminSummaryDto>>> GetPatients([FromQ
         [FromQuery] int? clinicId,
         [FromQuery] AppointmentStatus? status,
         [FromQuery] string? search,
-        CancellationToken ct)
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 200,
+        CancellationToken ct = default)
     {
         var query = _db.Appointments
+            .AsNoTracking()
             .Include(a => a.Clinic)
             .Include(a => a.Doctor)
             .AsQueryable();
@@ -356,9 +385,14 @@ public async Task<ActionResult<List<PatientAdminSummaryDto>>> GetPatients([FromQ
                 a.PatientPhone.Contains(term));
         }
 
+        var safePage = Math.Max(1, page);
+        var safeSize = Math.Clamp(pageSize, 1, 500);
+
         var list = await query
             .OrderByDescending(a => a.AppointmentDate)
             .ThenByDescending(a => a.Id)
+            .Skip((safePage - 1) * safeSize)
+            .Take(safeSize)
             .Select(a => new AdminAppointmentItemDto(
                 a.Id,
                 a.BookingReference,
@@ -406,6 +440,7 @@ public async Task<ActionResult<List<PatientAdminSummaryDto>>> GetPatients([FromQ
         CancellationToken ct)
     {
         var query = _db.WebhookDeliveryLogs
+            .AsNoTracking()
             .Include(l => l.Clinic)
             .Include(l => l.Appointment)
             .AsQueryable();

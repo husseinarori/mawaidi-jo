@@ -18,7 +18,13 @@ builder.Services.AddSwaggerGen(c =>
     c.CustomSchemaIds(type => type.FullName?.Replace("+", "."));
 });
 
-var jwtKey = builder.Configuration["Jwt:Key"] ?? "MawaidiJordan_SuperSecret_SigningKey_2026_ChangeInProd!";
+var jwtKey = builder.Configuration["Jwt:Key"];
+if (string.IsNullOrWhiteSpace(jwtKey) || jwtKey.Length < 16)
+{
+    throw new InvalidOperationException(
+        "Jwt:Key is missing or too short (minimum 16 characters). Configure it via User Secrets (`dotnet user-secrets set \"Jwt:Key\" \"...\"`), environment variable `Jwt__Key`, or appsettings.<Environment>.json.");
+}
+
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
@@ -50,11 +56,23 @@ builder.Services.AddRateLimiter(options =>
     });
 });
 
-var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
-                       ?? "Data Source=mawaidi_clinics.db";
+var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
+if (string.IsNullOrWhiteSpace(connectionString))
+{
+    throw new InvalidOperationException(
+        "ConnectionStrings:DefaultConnection is not configured. Configure a valid SQL Server connection string targeting MawaidiDB via User Secrets, environment variable `ConnectionStrings__DefaultConnection`, or environment-specific appsettings.");
+}
 
 builder.Services.AddDbContext<AppDbContext>(options =>
-    options.UseSqlite(connectionString));
+    options.UseSqlServer(connectionString, sql =>
+    {
+        sql.MigrationsAssembly(typeof(AppDbContext).Assembly.FullName);
+        sql.EnableRetryOnFailure(
+            maxRetryCount: 5,
+            maxRetryDelay: TimeSpan.FromSeconds(10),
+            errorNumbersToAdd: null);
+        sql.CommandTimeout(30);
+    }));
 
 builder.Services.AddHttpClient("ClinicWebhookClient");
 builder.Services.AddSingleton<IWebhookQueue, InMemoryWebhookQueue>();
@@ -74,168 +92,73 @@ builder.Services.AddCors(options =>
 
 var app = builder.Build();
 
-using (var scope = app.Services.CreateScope())
+var autoMigrate = app.Configuration.GetValue<bool>("Database:AutoMigrateOnStartup", app.Environment.IsDevelopment());
+var seedOnStartup = app.Configuration.GetValue<bool>("Database:SeedOnStartup", app.Environment.IsDevelopment());
+
+if (autoMigrate || seedOnStartup)
 {
+    using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-    await db.Database.EnsureCreatedAsync();
 
-    // Safely migrate additive Doctor columns for existing SQLite databases before EF queries run
-    var conn = db.Database.GetDbConnection();
-    await conn.OpenAsync();
-    try
+    if (autoMigrate)
     {
-        var existingCols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        using (var cmd = conn.CreateCommand())
-        {
-            cmd.CommandText = "PRAGMA table_info(Doctors);";
-            using var reader = await cmd.ExecuteReaderAsync();
-            while (await reader.ReadAsync())
-            {
-                existingCols.Add(reader.GetString(1));
-            }
-        }
-        if (!existingCols.Contains("BioAr"))
-            await db.Database.ExecuteSqlRawAsync("ALTER TABLE Doctors ADD COLUMN BioAr TEXT NULL;");
-        if (!existingCols.Contains("ExperienceYears"))
-            await db.Database.ExecuteSqlRawAsync("ALTER TABLE Doctors ADD COLUMN ExperienceYears INTEGER NULL;");
-        if (!existingCols.Contains("PhotoUrl"))
-            await db.Database.ExecuteSqlRawAsync("ALTER TABLE Doctors ADD COLUMN PhotoUrl TEXT NULL;");
-    }
-    finally
-    {
-        await conn.CloseAsync();
+        await db.Database.MigrateAsync();
     }
 
-    await db.Database.ExecuteSqlRawAsync(@"
-        CREATE TABLE IF NOT EXISTS AppointmentStatusHistories (
-            Id INTEGER NOT NULL CONSTRAINT PK_AppointmentStatusHistories PRIMARY KEY AUTOINCREMENT,
-            AppointmentId INTEGER NOT NULL,
-            PreviousStatus INTEGER NOT NULL,
-            NewStatus INTEGER NOT NULL,
-            ChangedBy TEXT NOT NULL,
-            ChangedAt TEXT NOT NULL,
-            Reason TEXT NULL,
-            Notes TEXT NULL,
-            CONSTRAINT FK_AppointmentStatusHistories_Appointments_AppointmentId FOREIGN KEY (AppointmentId) REFERENCES Appointments (Id) ON DELETE CASCADE
-        );
-        CREATE INDEX IF NOT EXISTS IX_AppointmentStatusHistories_AppointmentId_ChangedAt ON AppointmentStatusHistories (AppointmentId, ChangedAt);
-        CREATE TABLE IF NOT EXISTS PatientAccounts (
-            Id INTEGER NOT NULL CONSTRAINT PK_PatientAccounts PRIMARY KEY AUTOINCREMENT,
-            FullName TEXT NOT NULL,
-            Phone TEXT NOT NULL,
-            Email TEXT NULL,
-            PasswordHash TEXT NOT NULL,
-            PreferredLanguage TEXT NOT NULL DEFAULT 'ar',
-            NotificationsEnabled INTEGER NOT NULL DEFAULT 1,
-            CreatedAt TEXT NOT NULL,
-            UpdatedAt TEXT NULL
-        );
-        CREATE UNIQUE INDEX IF NOT EXISTS IX_PatientAccounts_Phone ON PatientAccounts (Phone);
-        CREATE TABLE IF NOT EXISTS PatientFavorites (
-            Id INTEGER NOT NULL CONSTRAINT PK_PatientFavorites PRIMARY KEY AUTOINCREMENT,
-            PatientPhone TEXT NOT NULL,
-            ClinicId INTEGER NOT NULL,
-            CreatedAt TEXT NOT NULL,
-            CONSTRAINT FK_PatientFavorites_Clinics_ClinicId FOREIGN KEY (ClinicId) REFERENCES Clinics (Id) ON DELETE CASCADE
-        );
-        CREATE UNIQUE INDEX IF NOT EXISTS IX_PatientFavorites_PatientPhone_ClinicId ON PatientFavorites (PatientPhone, ClinicId);
-        CREATE TABLE IF NOT EXISTS PatientNotifications (
-            Id INTEGER NOT NULL CONSTRAINT PK_PatientNotifications PRIMARY KEY AUTOINCREMENT,
-            PatientPhone TEXT NOT NULL,
-            AppointmentId INTEGER NULL,
-            Type TEXT NOT NULL,
-            TitleAr TEXT NOT NULL,
-            TitleEn TEXT NOT NULL,
-            BodyAr TEXT NOT NULL,
-            BodyEn TEXT NOT NULL,
-            BookingReference TEXT NULL,
-            IsRead INTEGER NOT NULL DEFAULT 0,
-            CreatedAt TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS IX_PatientNotifications_PatientPhone_IsRead_CreatedAt ON PatientNotifications (PatientPhone, IsRead, CreatedAt);
-        CREATE TABLE IF NOT EXISTS ClinicUsers (
-            Id INTEGER NOT NULL CONSTRAINT PK_ClinicUsers PRIMARY KEY AUTOINCREMENT,
-            ClinicId INTEGER NOT NULL,
-            FullName TEXT NOT NULL,
-            UsernameOrEmail TEXT NOT NULL,
-            PasswordHash TEXT NOT NULL,
-            Role TEXT NOT NULL DEFAULT 'Receptionist',
-            IsActive INTEGER NOT NULL DEFAULT 1,
-            CreatedAt TEXT NOT NULL,
-            CONSTRAINT FK_ClinicUsers_Clinics_ClinicId FOREIGN KEY (ClinicId) REFERENCES Clinics (Id) ON DELETE CASCADE
-        );
-        CREATE UNIQUE INDEX IF NOT EXISTS IX_ClinicUsers_UsernameOrEmail ON ClinicUsers (UsernameOrEmail);
-        CREATE INDEX IF NOT EXISTS IX_ClinicUsers_ClinicId_IsActive ON ClinicUsers (ClinicId, IsActive);
-        CREATE TABLE IF NOT EXISTS ClinicReviews (
-            Id INTEGER NOT NULL CONSTRAINT PK_ClinicReviews PRIMARY KEY AUTOINCREMENT,
-            ClinicId INTEGER NOT NULL,
-            DoctorId INTEGER NULL,
-            PatientAccountId INTEGER NULL,
-            ReviewerName TEXT NOT NULL,
-            PatientPhone TEXT NOT NULL,
-            Rating INTEGER NOT NULL,
-            Comment TEXT NULL,
-            CreatedAt TEXT NOT NULL,
-            UpdatedAt TEXT NULL,
-            CONSTRAINT FK_ClinicReviews_Clinics_ClinicId FOREIGN KEY (ClinicId) REFERENCES Clinics (Id) ON DELETE CASCADE,
-            CONSTRAINT FK_ClinicReviews_Doctors_DoctorId FOREIGN KEY (DoctorId) REFERENCES Doctors (Id) ON DELETE SET NULL
-        );
-        CREATE INDEX IF NOT EXISTS IX_ClinicReviews_ClinicId_CreatedAt ON ClinicReviews (ClinicId, CreatedAt);
-        CREATE INDEX IF NOT EXISTS IX_ClinicReviews_DoctorId_CreatedAt ON ClinicReviews (DoctorId, CreatedAt);
-        CREATE TABLE IF NOT EXISTS ClinicTreatments (
-            Id INTEGER NOT NULL CONSTRAINT PK_ClinicTreatments PRIMARY KEY AUTOINCREMENT,
-            ClinicId INTEGER NOT NULL,
-            NameAr TEXT NOT NULL,
-            NameEn TEXT NULL,
-            CategoryAr TEXT NULL,
-            CategoryEn TEXT NULL,
-            DescriptionAr TEXT NULL,
-            DescriptionEn TEXT NULL,
-            PriceJod TEXT NULL,
-            DurationMinutes INTEGER NULL,
-            IsAvailable INTEGER NOT NULL DEFAULT 1,
-            CreatedAt TEXT NOT NULL,
-            CONSTRAINT FK_ClinicTreatments_Clinics_ClinicId FOREIGN KEY (ClinicId) REFERENCES Clinics (Id) ON DELETE CASCADE
-        );
-        CREATE INDEX IF NOT EXISTS IX_ClinicTreatments_ClinicId_IsAvailable ON ClinicTreatments (ClinicId, IsAvailable);
-    ");
-
-    await AppDbContext.SeedAsync(db);
-
-    // Auto-migrate primary clinic login as ClinicOwner if missing
-    var clinicsList = await db.Clinics.AsNoTracking().ToListAsync();
-    var existingOwnerClinics = (await db.ClinicUsers
-        .AsNoTracking()
-        .Where(u => u.Role == "ClinicOwner")
-        .Select(u => u.ClinicId)
-        .ToListAsync())
-        .ToHashSet();
-
-    var addedOwner = false;
-    foreach (var clinic in clinicsList)
+    if (seedOnStartup)
     {
-        if (!existingOwnerClinics.Contains(clinic.Id))
+        await AppDbContext.SeedAsync(db);
+
+        // Ensure every active clinic has a ClinicOwner account for portal RBAC compatibility
+        var clinicsList = await db.Clinics.AsNoTracking().ToListAsync();
+        var existingOwnerClinics = (await db.ClinicUsers
+            .AsNoTracking()
+            .Where(u => u.Role == "ClinicOwner")
+            .Select(u => u.ClinicId)
+            .ToListAsync())
+            .ToHashSet();
+
+        var existingUsernames = (await db.ClinicUsers
+            .AsNoTracking()
+            .Select(u => u.UsernameOrEmail.ToUpper())
+            .ToListAsync())
+            .ToHashSet();
+
+        var addedOwner = false;
+        foreach (var clinic in clinicsList)
         {
-            var uname = clinic.ClinicCode.Trim().ToUpperInvariant();
-            if (!await db.ClinicUsers.AnyAsync(u => u.UsernameOrEmail.ToUpper() == uname))
+            if (!existingOwnerClinics.Contains(clinic.Id))
             {
-                db.ClinicUsers.Add(new ClinicUser
+                var uname = clinic.ClinicCode.Trim().ToUpperInvariant();
+                if (!existingUsernames.Contains(uname))
                 {
-                    ClinicId = clinic.Id,
-                    FullName = clinic.NameAr,
-                    UsernameOrEmail = uname,
-                    PasswordHash = clinic.PasswordHash,
-                    Role = "ClinicOwner",
-                    IsActive = true,
-                    CreatedAt = DateTime.UtcNow
-                });
-                addedOwner = true;
+                    db.ClinicUsers.Add(new ClinicUser
+                    {
+                        ClinicId = clinic.Id,
+                        FullName = clinic.NameAr,
+                        UsernameOrEmail = uname,
+                        PasswordHash = clinic.PasswordHash,
+                        Role = "ClinicOwner",
+                        IsActive = true,
+                        CreatedAt = DateTime.UtcNow
+                    });
+                    existingUsernames.Add(uname);
+                    addedOwner = true;
+                }
             }
         }
+        if (addedOwner)
+            await db.SaveChangesAsync();
     }
-    if (addedOwner)
-        await db.SaveChangesAsync();
 }
+
+app.MapGet("/api/v1/health/db", async (AppDbContext db, CancellationToken ct) =>
+{
+    var canConnect = await db.Database.CanConnectAsync(ct);
+    return canConnect
+        ? Results.Ok(new { status = "healthy", provider = db.Database.ProviderName, database = db.Database.GetDbConnection().Database })
+        : Results.Problem("Cannot connect to SQL Server database.", statusCode: StatusCodes.Status503ServiceUnavailable);
+});
 
 if (app.Environment.IsDevelopment())
 {

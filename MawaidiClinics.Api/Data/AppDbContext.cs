@@ -27,63 +27,11 @@ public class AppDbContext : DbContext
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
-
-        modelBuilder.Entity<Clinic>()
-            .HasIndex(c => c.ClinicCode)
-            .IsUnique();
-
-        modelBuilder.Entity<Clinic>()
-            .HasIndex(c => c.ApiKey)
-            .IsUnique();
-
-        modelBuilder.Entity<BlockedPatient>()
-            .HasIndex(b => b.PatientPhone)
-            .IsUnique();
-
-        modelBuilder.Entity<Appointment>()
-            .HasIndex(a => a.BookingReference)
-            .IsUnique();
-
-        modelBuilder.Entity<Appointment>()
-            .HasIndex(a => new { a.DoctorId, a.AppointmentDate, a.StartTime });
-
-        modelBuilder.Entity<AppointmentStatusHistory>()
-            .HasIndex(h => new { h.AppointmentId, h.ChangedAt });
-
-        modelBuilder.Entity<DoctorTimeOff>()
-            .HasIndex(t => new { t.DoctorId, t.Date });
-
-        modelBuilder.Entity<PatientAccount>()
-            .HasIndex(p => p.Phone)
-            .IsUnique();
-
-        modelBuilder.Entity<PatientFavorite>()
-            .HasIndex(f => new { f.PatientPhone, f.ClinicId })
-            .IsUnique();
-
-        modelBuilder.Entity<PatientNotification>()
-            .HasIndex(n => new { n.PatientPhone, n.IsRead, n.CreatedAt });
-
-        modelBuilder.Entity<ClinicUser>()
-            .HasIndex(u => u.UsernameOrEmail)
-            .IsUnique();
-
-        modelBuilder.Entity<ClinicUser>()
-            .HasIndex(u => new { u.ClinicId, u.IsActive });
-
-        modelBuilder.Entity<ClinicReview>()
-            .HasIndex(r => new { r.ClinicId, r.CreatedAt });
-
-        modelBuilder.Entity<ClinicReview>()
-            .HasIndex(r => new { r.DoctorId, r.CreatedAt });
-
-        modelBuilder.Entity<ClinicTreatment>()
-            .HasIndex(t => new { t.ClinicId, t.IsAvailable });
+        modelBuilder.ApplyConfigurationsFromAssembly(typeof(AppDbContext).Assembly);
     }
 
     public static async Task SeedAsync(AppDbContext db)
     {
-        await db.Database.EnsureCreatedAsync();
 
         var jordanAreas = new (string Gov, string Area)[]
         {

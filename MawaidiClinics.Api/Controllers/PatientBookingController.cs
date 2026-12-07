@@ -35,6 +35,7 @@ public class PatientBookingController : ControllerBase
     public async Task<ActionResult<List<CityAreaDto>>> GetLocations(CancellationToken ct)
     {
         var items = await _db.CityAreas
+            .AsNoTracking()
             .OrderBy(a => a.GovernorateAr)
             .ThenBy(a => a.AreaAr)
             .Select(a => new CityAreaDto(a.Id, a.GovernorateAr, a.AreaAr))
@@ -47,6 +48,7 @@ public class PatientBookingController : ControllerBase
     public async Task<ActionResult<List<SpecialtyDto>>> GetSpecialties(CancellationToken ct)
     {
         var items = await _db.Specialties
+            .AsNoTracking()
             .OrderBy(s => s.Id)
             .Select(s => new SpecialtyDto(s.Id, s.NameAr, s.NameEn, s.IconName))
             .ToListAsync(ct);
@@ -62,9 +64,13 @@ public class PatientBookingController : ControllerBase
         [FromQuery] string? search,
         [FromQuery] bool? openNow,
         [FromQuery] string? sort,
-        CancellationToken ct)
+        [FromQuery] int? page = null,
+        [FromQuery] int? pageSize = null,
+        CancellationToken ct = default)
     {
         var query = _db.Clinics
+            .AsNoTracking()
+            .AsSplitQuery()
             .Include(c => c.CityArea)
             .Include(c => c.Doctors.Where(d => d.IsActive))
                 .ThenInclude(d => d.Schedules)
@@ -110,6 +116,13 @@ public class PatientBookingController : ControllerBase
             "doctors" => result.OrderByDescending(r => r.DoctorsCount).ThenByDescending(r => r.Rating).ToList(),
             _ => result.OrderByDescending(r => r.Rating).ToList()
         };
+
+        if (page.HasValue || pageSize.HasValue)
+        {
+            var safePage = Math.Max(1, page ?? 1);
+            var safeSize = Math.Clamp(pageSize ?? 20, 1, 100);
+            result = result.Skip((safePage - 1) * safeSize).Take(safeSize).ToList();
+        }
 
         return Ok(result);
     }
@@ -506,6 +519,7 @@ public class PatientBookingController : ControllerBase
     public async Task<ActionResult<AppointmentResponseDto>> GetByReference(string reference, CancellationToken ct)
     {
         var appt = await _db.Appointments
+            .AsNoTracking()
             .Include(a => a.Clinic)
             .Include(a => a.Doctor)
                 .ThenInclude(d => d!.Specialty)

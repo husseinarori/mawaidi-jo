@@ -88,7 +88,9 @@ public class PatientAuthAndPortalController : ControllerBase
 
     private string GeneratePatientJwt(PatientAccount acc)
     {
-        var jwtKey = _config["Jwt:Key"] ?? "MawaidiJordan_SuperSecret_SigningKey_2026_ChangeInProd!";
+        var jwtKey = _config["Jwt:Key"];
+        if (string.IsNullOrWhiteSpace(jwtKey) || jwtKey.Length < 16)
+            throw new InvalidOperationException("Jwt:Key is not configured.");
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey));
         var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
 

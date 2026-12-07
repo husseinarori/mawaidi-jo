@@ -78,7 +78,9 @@ public class ClinicAuthController : ControllerBase
 
     internal static string GeneratePortalJwt(IConfiguration config, ClinicUser user, Clinic clinic)
     {
-        var jwtKey = config["Jwt:Key"] ?? "MawaidiJordan_SuperSecret_SigningKey_2026_ChangeInProd!";
+        var jwtKey = config["Jwt:Key"];
+        if (string.IsNullOrWhiteSpace(jwtKey) || jwtKey.Length < 16)
+            throw new InvalidOperationException("Jwt:Key is not configured.");
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey));
         var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
 
@@ -132,8 +134,13 @@ public class ClinicAuthController : ControllerBase
     [HttpPost("admin-login")]
     public IActionResult AdminLogin([FromBody] SuperAdminLoginRequest req)
     {
-        var expectedUser = _config["SuperAdmin:Username"] ?? "admin";
-        var expectedPass = _config["SuperAdmin:Password"] ?? "Mawaidi@SuperAdmin2026";
+        var expectedUser = _config["SuperAdmin:Username"];
+        var expectedPass = _config["SuperAdmin:Password"];
+        if (string.IsNullOrWhiteSpace(expectedUser) || string.IsNullOrWhiteSpace(expectedPass))
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                new { message = "إعدادات حساب المدير العام غير مهيأة في الخادم" });
+        }
 
         if (!string.Equals(req.Username.Trim(), expectedUser, StringComparison.OrdinalIgnoreCase) ||
             req.Password != expectedPass)
@@ -147,7 +154,9 @@ public class ClinicAuthController : ControllerBase
             new Claim(ClaimTypes.Role, "SuperAdmin")
         };
 
-        var jwtKey = _config["Jwt:Key"] ?? "MawaidiJordan_SuperSecret_SigningKey_2026_ChangeInProd!";
+        var jwtKey = _config["Jwt:Key"];
+        if (string.IsNullOrWhiteSpace(jwtKey) || jwtKey.Length < 16)
+            throw new InvalidOperationException("Jwt:Key is not configured.");
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey));
         var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
 

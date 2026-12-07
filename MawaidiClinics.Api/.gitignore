@@ -401,4 +401,7 @@ build/
 *.db
 *.db-shm
 *.db-wal
+backups/
 appsettings.Development.json
+appsettings.Testing.json
+appsettings.Production.json

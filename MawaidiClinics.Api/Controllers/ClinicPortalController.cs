@@ -228,17 +228,6 @@ public class ClinicPortalController : ControllerBase
             .FirstOrDefaultAsync(c => c.Id == clinicId.Value, ct);
         if (clinic == null) return NotFound();
 
-        var allClinicAppts = await _db.Appointments
-            .AsNoTracking()
-            .Include(a => a.Doctor)
-                .ThenInclude(d => d!.Specialty)
-            .Where(a => a.ClinicId == clinicId.Value)
-            .ToListAsync(ct);
-
-        var scopedAppts = date.HasValue
-            ? allClinicAppts.Where(a => a.AppointmentDate == date.Value).ToList()
-            : allClinicAppts;
-
         static bool IsCancelledOrRejected(AppointmentStatus st) =>
             st == AppointmentStatus.CancelledByPatient ||
             st == AppointmentStatus.CancelledByClinic ||
@@ -247,19 +236,41 @@ public class ClinicPortalController : ControllerBase
         static bool IsConfirmedLike(AppointmentStatus st) =>
             st == AppointmentStatus.Confirmed || st == AppointmentStatus.SyncedWithClinic;
 
-        var pendingCount = scopedAppts.Count(a => a.Status == AppointmentStatus.Pending);
-        var confirmedCount = scopedAppts.Count(a => IsConfirmedLike(a.Status));
-        var completedCount = scopedAppts.Count(a => a.Status == AppointmentStatus.Completed);
-        var cancelledCount = scopedAppts.Count(a => IsCancelledOrRejected(a.Status));
+        var scopedQuery = _db.Appointments
+            .AsNoTracking()
+            .Where(a => a.ClinicId == clinicId.Value);
+        if (date.HasValue)
+            scopedQuery = scopedQuery.Where(a => a.AppointmentDate == date.Value);
 
-        var todayList = allClinicAppts.Where(a => a.AppointmentDate == jordanToday).ToList();
+        var statusCounts = await scopedQuery
+            .GroupBy(a => a.Status)
+            .Select(g => new { Status = g.Key, Count = g.Count() })
+            .ToListAsync(ct);
+
+        var pendingCount = statusCounts.Where(x => x.Status == AppointmentStatus.Pending).Sum(x => x.Count);
+        var confirmedCount = statusCounts.Where(x => IsConfirmedLike(x.Status)).Sum(x => x.Count);
+        var completedCount = statusCounts.Where(x => x.Status == AppointmentStatus.Completed).Sum(x => x.Count);
+        var cancelledCount = statusCounts.Where(x => IsCancelledOrRejected(x.Status)).Sum(x => x.Count);
+        var scopedTotalCount = statusCounts.Sum(x => x.Count);
+        var allTimeTotalCount = await _db.Appointments
+            .AsNoTracking()
+            .CountAsync(a => a.ClinicId == clinicId.Value, ct);
 
         var trendStart = jordanToday.AddDays(-7);
+        var trendEnd = trendStart.AddDays(13);
+        var windowAppts = await _db.Appointments
+            .AsNoTracking()
+            .Where(a => a.ClinicId == clinicId.Value && a.AppointmentDate >= trendStart && a.AppointmentDate <= trendEnd)
+            .Select(a => new { a.AppointmentDate, a.DoctorId, a.Status })
+            .ToListAsync(ct);
+
+        var todayList = windowAppts.Where(a => a.AppointmentDate == jordanToday).ToList();
+
         var trendDays = Enumerable.Range(0, 14)
             .Select(offset =>
             {
                 var d = trendStart.AddDays(offset);
-                var dayItems = allClinicAppts.Where(a => a.AppointmentDate == d).ToList();
+                var dayItems = windowAppts.Where(a => a.AppointmentDate == d).ToList();
                 return new
                 {
                     date = d,
@@ -278,20 +289,24 @@ public class ClinicPortalController : ControllerBase
             .OrderBy(d => d.Id)
             .ToListAsync(ct);
 
-        var doctorsOverview = doctors.Select(d =>
+        var docTotals = (await _db.Appointments
+            .AsNoTracking()
+            .Where(a => a.ClinicId == clinicId.Value)
+            .GroupBy(a => a.DoctorId)
+            .Select(g => new { DoctorId = g.Key, TotalCount = g.Count() })
+            .ToListAsync(ct))
+            .ToDictionary(x => x.DoctorId, x => x.TotalCount);
+
+        var doctorsOverview = doctors.Select(d => new
         {
-            var docAppts = allClinicAppts.Where(a => a.DoctorId == d.Id).ToList();
-            return new
-            {
-                id = d.Id,
-                fullNameAr = d.FullNameAr,
-                titleAr = d.TitleAr,
-                specialtyNameAr = d.Specialty?.NameAr ?? "",
-                consultationFeeJod = d.ConsultationFeeJod,
-                slotDurationMinutes = d.SlotDurationMinutes,
-                todayCount = docAppts.Count(a => a.AppointmentDate == jordanToday && !IsCancelledOrRejected(a.Status)),
-                totalCount = docAppts.Count
-            };
+            id = d.Id,
+            fullNameAr = d.FullNameAr,
+            titleAr = d.TitleAr,
+            specialtyNameAr = d.Specialty?.NameAr ?? "",
+            consultationFeeJod = d.ConsultationFeeJod,
+            slotDurationMinutes = d.SlotDurationMinutes,
+            todayCount = todayList.Count(a => a.DoctorId == d.Id && !IsCancelledOrRejected(a.Status)),
+            totalCount = docTotals.GetValueOrDefault(d.Id, 0)
         }).ToList();
 
         var recentActivity = await _db.AppointmentStatusHistories
@@ -315,7 +330,10 @@ public class ClinicPortalController : ControllerBase
             })
             .ToListAsync(ct);
 
-        var recentAppointments = allClinicAppts
+        var recentAppointments = (await _db.Appointments
+            .AsNoTracking()
+            .Include(a => a.Doctor)
+            .Where(a => a.ClinicId == clinicId.Value)
             .OrderByDescending(a => a.CreatedAt)
             .ThenByDescending(a => a.Id)
             .Take(6)
@@ -324,16 +342,35 @@ public class ClinicPortalController : ControllerBase
                 a.Id,
                 bookingReference = a.BookingReference,
                 patientName = a.PatientName,
-                doctorNameAr = a.Doctor?.FullNameAr ?? "",
+                doctorNameAr = a.Doctor != null ? a.Doctor.FullNameAr : "",
                 appointmentDate = a.AppointmentDate,
+                a.StartTime,
+                status = a.Status
+            })
+            .ToListAsync(ct))
+            .Select(a => new
+            {
+                a.Id,
+                a.bookingReference,
+                a.patientName,
+                a.doctorNameAr,
+                a.appointmentDate,
                 startTime = a.StartTime.ToString(@"hh\:mm"),
-                status = a.Status,
-                statusLabelAr = PatientBookingController.MapStatusAr(a.Status)
+                a.status,
+                statusLabelAr = PatientBookingController.MapStatusAr(a.status)
             })
             .ToList();
 
-        var upcomingAppointments = allClinicAppts
-            .Where(a => a.AppointmentDate >= jordanToday && !IsCancelledOrRejected(a.Status) && a.Status != AppointmentStatus.Completed)
+        var upcomingAppointments = (await _db.Appointments
+            .AsNoTracking()
+            .Include(a => a.Doctor)
+                .ThenInclude(d => d!.Specialty)
+            .Where(a => a.ClinicId == clinicId.Value
+                     && a.AppointmentDate >= jordanToday
+                     && a.Status != AppointmentStatus.CancelledByPatient
+                     && a.Status != AppointmentStatus.CancelledByClinic
+                     && a.Status != AppointmentStatus.RejectedByClinic
+                     && a.Status != AppointmentStatus.Completed)
             .OrderBy(a => a.AppointmentDate)
             .ThenBy(a => a.StartTime)
             .Take(6)
@@ -343,12 +380,25 @@ public class ClinicPortalController : ControllerBase
                 bookingReference = a.BookingReference,
                 patientName = a.PatientName,
                 patientPhone = a.PatientPhone,
-                doctorNameAr = a.Doctor?.FullNameAr ?? "",
-                specialtyNameAr = a.Doctor?.Specialty?.NameAr ?? "",
+                doctorNameAr = a.Doctor != null ? a.Doctor.FullNameAr : "",
+                specialtyNameAr = a.Doctor != null && a.Doctor.Specialty != null ? a.Doctor.Specialty.NameAr : "",
                 appointmentDate = a.AppointmentDate,
+                a.StartTime,
+                status = a.Status
+            })
+            .ToListAsync(ct))
+            .Select(a => new
+            {
+                a.Id,
+                a.bookingReference,
+                a.patientName,
+                a.patientPhone,
+                a.doctorNameAr,
+                a.specialtyNameAr,
+                a.appointmentDate,
                 startTime = a.StartTime.ToString(@"hh\:mm"),
-                status = a.Status,
-                statusLabelAr = PatientBookingController.MapStatusAr(a.Status)
+                a.status,
+                statusLabelAr = PatientBookingController.MapStatusAr(a.status)
             })
             .ToList();
 
@@ -373,8 +423,8 @@ public class ClinicPortalController : ControllerBase
             confirmedTodayCount = confirmedCount,
             completedTodayCount = completedCount,
             cancelledTodayCount = cancelledCount,
-            totalTodayCount = scopedAppts.Count,
-            allTimeTotalCount = allClinicAppts.Count,
+            totalTodayCount = scopedTotalCount,
+            allTimeTotalCount,
             todayAppointmentsCount = todayList.Count,
             todayPendingCount = todayList.Count(a => a.Status == AppointmentStatus.Pending),
             todayConfirmedCount = todayList.Count(a => IsConfirmedLike(a.Status)),
@@ -873,7 +923,11 @@ public class ClinicPortalController : ControllerBase
         if (date.HasValue)
             query = query.Where(a => a.AppointmentDate == date.Value);
 
-        var rawList = await query.ToListAsync(ct);
+        var rawList = await query
+            .OrderBy(a => a.AppointmentDate)
+            .ThenBy(a => a.StartTime)
+            .Take(500)
+            .ToListAsync(ct);
         var apptIds = rawList.Select(a => a.Id).ToList();
 
         var historyReasons = apptIds.Count == 0
