@@ -16,16 +16,20 @@ public class MockClinicReceiverController : ControllerBase
 {
     private readonly AppDbContext _db;
     private readonly ILogger<MockClinicReceiverController> _logger;
+    private readonly IWebHostEnvironment _env;
 
-    public MockClinicReceiverController(AppDbContext db, ILogger<MockClinicReceiverController> logger)
+    public MockClinicReceiverController(AppDbContext db, ILogger<MockClinicReceiverController> logger, IWebHostEnvironment env)
     {
         _db = db;
         _logger = logger;
+        _env = env;
     }
 
     [HttpPost("webhook")]
     public async Task<IActionResult> ReceiveWebhook(CancellationToken ct)
     {
+        if (!_env.IsDevelopment())
+            return NotFound();
         Request.EnableBuffering();
         using var reader = new StreamReader(Request.Body, Encoding.UTF8, leaveOpen: true);
         var rawBody = await reader.ReadToEndAsync(ct);
@@ -50,8 +54,8 @@ public class MockClinicReceiverController : ControllerBase
             return Unauthorized(new { message = "توقيع HMAC غير صحيح" });
         }
 
-        _logger.LogInformation("Verified Webhook [{EventType}] DeliveryId={DeliveryId} Payload={Payload}",
-            eventType, deliveryId, rawBody);
+        _logger.LogInformation("Verified Webhook [{EventType}] DeliveryId={DeliveryId}",
+            eventType, deliveryId);
 
         return Ok(new
         {

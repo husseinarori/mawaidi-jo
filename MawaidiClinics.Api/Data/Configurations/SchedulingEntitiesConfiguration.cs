@@ -68,8 +68,10 @@ public class AppointmentConfiguration : IEntityTypeConfiguration<Appointment>
         builder.Property(a => a.StartTime).HasColumnType("time");
         builder.Property(a => a.EndTime).HasColumnType("time");
         builder.Property(a => a.ExternalClinicAppointmentId).HasMaxLength(100);
+        builder.Property(a => a.IdempotencyKey).HasMaxLength(100);
         builder.Property(a => a.CreatedAt).HasColumnType("datetime2");
         builder.Property(a => a.UpdatedAt).HasColumnType("datetime2");
+        builder.Property(a => a.RowVersion).IsRowVersion();
 
         // Use Restrict to avoid SQL Server multiple cascade paths (Clinics -> Doctors -> Appointments)
         builder.HasOne(a => a.Clinic)
@@ -100,6 +102,11 @@ public class AppointmentConfiguration : IEntityTypeConfiguration<Appointment>
 
         builder.HasIndex(a => a.CreatedAt)
             .HasDatabaseName("IX_Appointments_CreatedAt");
+
+        builder.HasIndex(a => new { a.ClinicId, a.PatientPhone, a.IdempotencyKey })
+            .IsUnique()
+            .HasFilter("[IdempotencyKey] IS NOT NULL")
+            .HasDatabaseName("UX_Appointments_Clinic_Phone_IdempotencyKey");
     }
 }
 
@@ -114,6 +121,7 @@ public class AppointmentStatusHistoryConfiguration : IEntityTypeConfiguration<Ap
         builder.Property(h => h.ChangedAt).HasColumnType("datetime2");
         builder.Property(h => h.Reason).HasMaxLength(300);
         builder.Property(h => h.Notes).HasMaxLength(600);
+        builder.Property(h => h.Source).IsRequired().HasMaxLength(60).HasDefaultValue("System");
 
         builder.HasOne(h => h.Appointment)
             .WithMany()

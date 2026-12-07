@@ -1,11 +1,20 @@
 ﻿using MawaidiClinics.Api.Models;
+using MawaidiClinics.Api.Security;
 using Microsoft.EntityFrameworkCore;
 
 namespace MawaidiClinics.Api.Data;
 
 public class AppDbContext : DbContext
 {
-    public AppDbContext(DbContextOptions<AppDbContext> options) : base(options) { }
+    private readonly ITenantContext? _tenantContext;
+
+    public AppDbContext(DbContextOptions<AppDbContext> options, ITenantContext? tenantContext = null)
+        : base(options)
+    {
+        _tenantContext = tenantContext;
+    }
+
+    private int? CurrentClinicTenantId => _tenantContext?.ScopedClinicId;
 
     public DbSet<CityArea> CityAreas => Set<CityArea>();
     public DbSet<Specialty> Specialties => Set<Specialty>();
@@ -23,11 +32,28 @@ public class AppDbContext : DbContext
     public DbSet<ClinicUser> ClinicUsers => Set<ClinicUser>();
     public DbSet<ClinicReview> ClinicReviews => Set<ClinicReview>();
     public DbSet<ClinicTreatment> ClinicTreatments => Set<ClinicTreatment>();
+    public DbSet<SuperAdminAccount> SuperAdminAccounts => Set<SuperAdminAccount>();
+    public DbSet<AuthSession> AuthSessions => Set<AuthSession>();
+    public DbSet<AuthRefreshToken> AuthRefreshTokens => Set<AuthRefreshToken>();
+    public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+    public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(AppDbContext).Assembly);
+
+        // Defense-in-depth multi-tenant Global Query Filters (engaged ONLY when request has an authenticated ClinicUser tenant)
+        modelBuilder.Entity<Doctor>().HasQueryFilter(d => CurrentClinicTenantId == null || d.ClinicId == CurrentClinicTenantId);
+        modelBuilder.Entity<Appointment>().HasQueryFilter(a => CurrentClinicTenantId == null || a.ClinicId == CurrentClinicTenantId);
+        modelBuilder.Entity<ClinicUser>().HasQueryFilter(u => CurrentClinicTenantId == null || u.ClinicId == CurrentClinicTenantId);
+        modelBuilder.Entity<ClinicTreatment>().HasQueryFilter(t => CurrentClinicTenantId == null || t.ClinicId == CurrentClinicTenantId);
+        modelBuilder.Entity<ClinicReview>().HasQueryFilter(r => CurrentClinicTenantId == null || r.ClinicId == CurrentClinicTenantId);
+        modelBuilder.Entity<WebhookDeliveryLog>().HasQueryFilter(w => CurrentClinicTenantId == null || w.ClinicId == CurrentClinicTenantId);
+        modelBuilder.Entity<BlockedPatient>().HasQueryFilter(b => CurrentClinicTenantId == null || b.ClinicId == CurrentClinicTenantId);
+        modelBuilder.Entity<DoctorSchedule>().HasQueryFilter(s => CurrentClinicTenantId == null || (s.Doctor != null && s.Doctor.ClinicId == CurrentClinicTenantId));
+        modelBuilder.Entity<DoctorTimeOff>().HasQueryFilter(t => CurrentClinicTenantId == null || (t.Doctor != null && t.Doctor.ClinicId == CurrentClinicTenantId));
+        modelBuilder.Entity<AppointmentStatusHistory>().HasQueryFilter(h => CurrentClinicTenantId == null || (h.Appointment != null && h.Appointment.ClinicId == CurrentClinicTenantId));
     }
 
     public static async Task SeedAsync(AppDbContext db)

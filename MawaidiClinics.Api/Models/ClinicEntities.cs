@@ -162,13 +162,19 @@ public class Appointment
     public AppointmentStatus Status { get; set; } = AppointmentStatus.Confirmed;
     [MaxLength(100)]
     public string? ExternalClinicAppointmentId { get; set; }
+    [MaxLength(100)]
+    public string? IdempotencyKey { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? UpdatedAt { get; set; }
+    [Timestamp]
+    public byte[] RowVersion { get; set; } = Array.Empty<byte>();
 }
 
 public class BlockedPatient
 {
     public int Id { get; set; }
+    public int? ClinicId { get; set; }
+    public Clinic? Clinic { get; set; }
     [Required, MaxLength(20)]
     public string PatientPhone { get; set; } = string.Empty;
     [MaxLength(300)]
@@ -209,6 +215,8 @@ public class AppointmentStatusHistory
     public string? Reason { get; set; }
     [MaxLength(600)]
     public string? Notes { get; set; }
+    [Required, MaxLength(60)]
+    public string Source { get; set; } = "System";
 }
 
 
@@ -226,6 +234,11 @@ public class PatientAccount
     [MaxLength(10)]
     public string PreferredLanguage { get; set; } = "ar";
     public bool NotificationsEnabled { get; set; } = true;
+    public bool IsActive { get; set; } = true;
+    public int FailedLoginCount { get; set; }
+    public DateTime? LockoutEndUtc { get; set; }
+    public DateTime? PasswordChangedAtUtc { get; set; }
+    public DateTime? LastLoginAtUtc { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? UpdatedAt { get; set; }
 }
@@ -276,6 +289,10 @@ public class ClinicUser
     [Required, MaxLength(30)]
     public string Role { get; set; } = "Receptionist";
     public bool IsActive { get; set; } = true;
+    public int FailedLoginCount { get; set; }
+    public DateTime? LockoutEndUtc { get; set; }
+    public DateTime? PasswordChangedAtUtc { get; set; }
+    public DateTime? LastLoginAtUtc { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 

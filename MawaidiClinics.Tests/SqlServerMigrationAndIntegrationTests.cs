@@ -12,6 +12,7 @@ using Xunit;
 
 namespace MawaidiClinics.Tests;
 
+[Collection("SqlServerDatabase")]
 public class SqlServerMigrationAndIntegrationTests
 {
     private static string FindApiRoot()
@@ -208,7 +209,10 @@ public class SqlServerMigrationAndIntegrationTests
         var clinicCount = await db.Clinics.CountAsync();
         Assert.True(clinicCount > 0);
 
-        var doctor = await db.Doctors.Include(d => d.Schedules).FirstAsync(d => d.IsActive);
+        var doctor = await db.Doctors
+            .Include(d => d.Clinic)
+            .Include(d => d.Schedules)
+            .FirstAsync(d => d.IsActive && d.Clinic != null && d.Clinic.IsActive);
         var slotService = new SlotEngineService(db);
         var targetDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(3));
         while (targetDate.DayOfWeek == DayOfWeek.Friday || targetDate.DayOfWeek == DayOfWeek.Saturday)

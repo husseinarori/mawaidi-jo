@@ -32,6 +32,7 @@ public record WebhookEventPayload(
 public interface IWebhookDispatcherService
 {
     Task DispatchAppointmentEventAsync(int appointmentId, string eventType, CancellationToken ct = default);
+    Task<bool> DispatchAppointmentEventWithResultAsync(int appointmentId, string eventType, string? idempotencyKey = null, CancellationToken ct = default);
 }
 
 public class WebhookDispatcherService : IWebhookDispatcherService
@@ -51,6 +52,9 @@ public class WebhookDispatcherService : IWebhookDispatcherService
     }
 
     public async Task DispatchAppointmentEventAsync(int appointmentId, string eventType, CancellationToken ct = default)
+        => await DispatchAppointmentEventWithResultAsync(appointmentId, eventType, null, ct);
+
+    public async Task<bool> DispatchAppointmentEventWithResultAsync(int appointmentId, string eventType, string? idempotencyKey = null, CancellationToken ct = default)
     {
         var appt = await _db.Appointments
             .Include(a => a.Clinic)
@@ -58,7 +62,7 @@ public class WebhookDispatcherService : IWebhookDispatcherService
             .FirstOrDefaultAsync(a => a.Id == appointmentId, ct);
 
         if (appt == null || appt.Clinic == null || string.IsNullOrWhiteSpace(appt.Clinic.WebhookUrl))
-            return;
+            return true;
 
         var payload = new WebhookEventPayload(
             EventType: eventType,
@@ -106,6 +110,8 @@ public class WebhookDispatcherService : IWebhookDispatcherService
                 req.Headers.Add("X-Mawaidi-Event", eventType);
                 req.Headers.Add("X-Mawaidi-Signature-256", $"sha256={signature}");
                 req.Headers.Add("X-Mawaidi-Attempt", attempt.ToString());
+                if (!string.IsNullOrWhiteSpace(idempotencyKey))
+                    req.Headers.Add("X-Mawaidi-Idempotency-Key", idempotencyKey);
 
                 using var res = await client.SendAsync(req, ct);
                 lastStatus = (int)res.StatusCode;
@@ -164,6 +170,7 @@ public class WebhookDispatcherService : IWebhookDispatcherService
         });
 
         await _db.SaveChangesAsync(ct);
+        return success;
     }
 
     public static string ComputeHmacSha256Hex(string payload, string secret)

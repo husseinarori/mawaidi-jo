@@ -70,28 +70,36 @@ class MawaidiRepository {
     String? patientNotes,
     required String appointmentDate,
     required String startTime,
+    String? idempotencyKey,
   }) async {
-    final data = await api.post('/appointments', body: {
-      'clinicId': clinicId,
-      'doctorId': doctorId,
-      'patientName': patientName.trim(),
-      'patientPhone': patientPhone.trim(),
-      'visitType': visitType,
-      'patientNotes': (patientNotes ?? '').trim().isEmpty ? null : patientNotes!.trim(),
-      'appointmentDate': appointmentDate,
-      'startTime': startTime.length == 5 ? '$startTime:00' : startTime,
-    });
+    final extra = (idempotencyKey != null && idempotencyKey.trim().isNotEmpty)
+        ? {'X-Idempotency-Key': idempotencyKey.trim()}
+        : null;
+    final data = await api.post(
+      '/appointments',
+      extraHeaders: extra,
+      body: {
+        'clinicId': clinicId,
+        'doctorId': doctorId,
+        'patientName': patientName.trim(),
+        'patientPhone': patientPhone.trim(),
+        'visitType': visitType,
+        'patientNotes': (patientNotes ?? '').trim().isEmpty ? null : patientNotes!.trim(),
+        'appointmentDate': appointmentDate,
+        'startTime': startTime.length == 5 ? '$startTime:00' : startTime,
+      },
+    );
     return AppointmentItem.fromJson(data as Map<String, dynamic>);
   }
 
   Future<List<AppointmentItem>> getAppointmentsByPhone(String phone) async {
-    final data = await api.get('/appointments/by-phone', query: {'phone': phone.trim()});
+    final data = await api.get('/appointments/by-phone', query: {'phone': phone.trim()}, auth: true);
     if (data is! List) return const [];
     return data.whereType<Map<String, dynamic>>().map(AppointmentItem.fromJson).toList();
   }
 
   Future<AppointmentDetailsModel> getAppointmentDetails(String reference) async {
-    final data = await api.get('/appointments/$reference/details');
+    final data = await api.get('/appointments/$reference/details', auth: true);
     return AppointmentDetailsModel.fromJson(data as Map<String, dynamic>);
   }
 
@@ -100,7 +108,7 @@ class MawaidiRepository {
     required String newDate,
     required String newStartTime,
   }) async {
-    final data = await api.patch('/appointments/$reference/reschedule', body: {
+    final data = await api.patch('/appointments/$reference/reschedule', auth: true, body: {
       'newDate': newDate,
       'newStartTime': newStartTime.length == 5 ? '$newStartTime:00' : newStartTime,
     });
@@ -108,11 +116,11 @@ class MawaidiRepository {
   }
 
   Future<AppointmentItem> cancelAppointment(String reference) async {
-    final data = await api.patch('/appointments/$reference/cancel');
+    final data = await api.patch('/appointments/$reference/cancel', auth: true);
     return AppointmentItem.fromJson(data as Map<String, dynamic>);
   }
 
-  Future<({String token, PatientProfile profile})> registerPatient({
+  Future<({String token, String refreshToken, PatientProfile profile})> registerPatient({
     required String fullName,
     required String phone,
     String? email,
@@ -128,11 +136,12 @@ class MawaidiRepository {
     }) as Map<String, dynamic>;
     return (
       token: JsonHelper.str(data, ['token', 'Token']),
+      refreshToken: JsonHelper.str(data, ['refreshToken', 'RefreshToken']),
       profile: PatientProfile.fromJson(data['profile'] as Map<String, dynamic>),
     );
   }
 
-  Future<({String token, PatientProfile profile})> loginPatient({
+  Future<({String token, String refreshToken, PatientProfile profile})> loginPatient({
     required String phone,
     required String password,
   }) async {
@@ -142,9 +151,30 @@ class MawaidiRepository {
     }) as Map<String, dynamic>;
     return (
       token: JsonHelper.str(data, ['token', 'Token']),
+      refreshToken: JsonHelper.str(data, ['refreshToken', 'RefreshToken']),
       profile: PatientProfile.fromJson(data['profile'] as Map<String, dynamic>),
     );
   }
+
+  Future<({String token, String refreshToken})?> refreshPatientToken(String refreshToken) async {
+    final data = await api.post(
+      '/patient/auth/refresh',
+      skipRefresh: true,
+      body: {'refreshToken': refreshToken},
+    ) as Map<String, dynamic>;
+    final tok = JsonHelper.str(data, ['token', 'Token']);
+    if (tok.isEmpty) return null;
+    return (
+      token: tok,
+      refreshToken: JsonHelper.str(data, ['refreshToken', 'RefreshToken']),
+    );
+  }
+
+  Future<void> logoutSession(String? refreshToken) => api.post(
+        '/auth/logout',
+        auth: true,
+        body: {'refreshToken': refreshToken},
+      );
 
   Future<PatientProfile> getProfile() async {
     final data = await api.get('/patient/profile', auth: true);

@@ -15,9 +15,18 @@ public class BlockedPatientConfiguration : IEntityTypeConfiguration<BlockedPatie
         builder.Property(b => b.ReasonAr).HasMaxLength(300);
         builder.Property(b => b.BlockedAtUtc).HasColumnType("datetime2");
 
-        builder.HasIndex(b => b.PatientPhone)
+        builder.HasOne(b => b.Clinic)
+            .WithMany()
+            .HasForeignKey(b => b.ClinicId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        builder.HasIndex(b => new { b.ClinicId, b.PatientPhone })
             .IsUnique()
-            .HasDatabaseName("UX_BlockedPatients_PatientPhone");
+            .HasFilter("[ClinicId] IS NOT NULL")
+            .HasDatabaseName("UX_BlockedPatients_ClinicId_PatientPhone");
+
+        builder.HasIndex(b => b.PatientPhone)
+            .HasDatabaseName("IX_BlockedPatients_PatientPhone");
     }
 }
 
@@ -66,6 +75,11 @@ public class PatientAccountConfiguration : IEntityTypeConfiguration<PatientAccou
         builder.Property(p => p.PasswordHash).IsRequired().HasMaxLength(200);
         builder.Property(p => p.PreferredLanguage).IsRequired().HasMaxLength(10).HasDefaultValue("ar");
         builder.Property(p => p.NotificationsEnabled).HasDefaultValue(true);
+        builder.Property(p => p.IsActive).HasDefaultValue(true);
+        builder.Property(p => p.FailedLoginCount).HasDefaultValue(0);
+        builder.Property(p => p.LockoutEndUtc).HasColumnType("datetime2");
+        builder.Property(p => p.PasswordChangedAtUtc).HasColumnType("datetime2");
+        builder.Property(p => p.LastLoginAtUtc).HasColumnType("datetime2");
         builder.Property(p => p.CreatedAt).HasColumnType("datetime2");
         builder.Property(p => p.UpdatedAt).HasColumnType("datetime2");
 
@@ -131,6 +145,10 @@ public class ClinicUserConfiguration : IEntityTypeConfiguration<ClinicUser>
         builder.Property(u => u.PasswordHash).IsRequired().HasMaxLength(200);
         builder.Property(u => u.Role).IsRequired().HasMaxLength(30).HasDefaultValue("Receptionist");
         builder.Property(u => u.IsActive).HasDefaultValue(true);
+        builder.Property(u => u.FailedLoginCount).HasDefaultValue(0);
+        builder.Property(u => u.LockoutEndUtc).HasColumnType("datetime2");
+        builder.Property(u => u.PasswordChangedAtUtc).HasColumnType("datetime2");
+        builder.Property(u => u.LastLoginAtUtc).HasColumnType("datetime2");
         builder.Property(u => u.CreatedAt).HasColumnType("datetime2");
 
         builder.HasOne(u => u.Clinic)

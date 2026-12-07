@@ -5,10 +5,12 @@ using System.Text.RegularExpressions;
 using MawaidiClinics.Api.Data;
 using MawaidiClinics.Api.DTOs;
 using MawaidiClinics.Api.Models;
+using MawaidiClinics.Api.Security;
+using MawaidiClinics.Api.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.IdentityModel.Tokens;
 
 namespace MawaidiClinics.Api.Controllers;
 
@@ -17,12 +19,23 @@ namespace MawaidiClinics.Api.Controllers;
 public class PatientAuthAndPortalController : ControllerBase
 {
     private readonly AppDbContext _db;
-    private readonly IConfiguration _config;
+    private readonly IJordanTimeProvider _timeProvider;
+    private readonly IPasswordSecurityService _passwords;
+    private readonly ITokenAndSessionService _tokens;
+    private readonly IAuditLogService _audit;
 
-    public PatientAuthAndPortalController(AppDbContext db, IConfiguration config)
+    public PatientAuthAndPortalController(
+        AppDbContext db,
+        IJordanTimeProvider timeProvider,
+        IPasswordSecurityService passwords,
+        ITokenAndSessionService tokens,
+        IAuditLogService audit)
     {
         _db = db;
-        _config = config;
+        _timeProvider = timeProvider;
+        _passwords = passwords;
+        _tokens = tokens;
+        _audit = audit;
     }
 
     private static string NormalizeJordanPhone(string raw)
@@ -45,19 +58,7 @@ public class PatientAuthAndPortalController : ControllerBase
     private int? GetPatientId() =>
         int.TryParse(User.FindFirst("patientId")?.Value, out var id) ? id : null;
 
-    private static DateOnly GetJordanToday()
-    {
-        foreach (var id in new[] { "Jordan Standard Time", "Asia/Amman" })
-        {
-            try
-            {
-                var tz = TimeZoneInfo.FindSystemTimeZoneById(id);
-                return DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz));
-            }
-            catch { }
-        }
-        return DateOnly.FromDateTime(DateTime.UtcNow.AddHours(3));
-    }
+    private DateOnly GetJordanToday() => _timeProvider.JordanToday;
 
     private async Task<PatientProfileDto> BuildProfileDtoAsync(PatientAccount acc, CancellationToken ct)
     {
@@ -86,34 +87,8 @@ public class PatientAuthAndPortalController : ControllerBase
         );
     }
 
-    private string GeneratePatientJwt(PatientAccount acc)
-    {
-        var jwtKey = _config["Jwt:Key"];
-        if (string.IsNullOrWhiteSpace(jwtKey) || jwtKey.Length < 16)
-            throw new InvalidOperationException("Jwt:Key is not configured.");
-        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey));
-        var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
-
-        var claims = new[]
-        {
-            new Claim(ClaimTypes.NameIdentifier, acc.Id.ToString()),
-            new Claim("patientId", acc.Id.ToString()),
-            new Claim("patientPhone", acc.Phone),
-            new Claim(ClaimTypes.Name, acc.FullName),
-            new Claim(ClaimTypes.Role, "Patient")
-        };
-
-        var token = new JwtSecurityToken(
-            issuer: "MawaidiClinics.Api",
-            audience: "MawaidiPatientApp",
-            claims: claims,
-            expires: DateTime.UtcNow.AddDays(14),
-            signingCredentials: creds
-        );
-
-        return new JwtSecurityTokenHandler().WriteToken(token);
-    }
-
+    [AllowAnonymous]
+    [EnableRateLimiting(MawaidiRateLimitPolicies.AuthRegister)]
     [HttpPost("auth/register")]
     public async Task<ActionResult<PatientAuthResponse>> Register([FromBody] PatientRegisterRequest req, CancellationToken ct)
     {
@@ -121,43 +96,142 @@ public class PatientAuthAndPortalController : ControllerBase
         if (!IsValidJordanPhone(phone))
             return BadRequest(new { message = "رقم الهاتف الأردني غير صالح (يجب أن يبدأ بـ 077 أو 078 أو 079)" });
 
+        var strength = _passwords.ValidatePasswordStrength(req.Password);
+        if (!strength.IsValid)
+            return BadRequest(new { message = strength.ErrorMessageAr });
+
         if (await _db.PatientAccounts.AnyAsync(p => p.Phone == phone, ct))
             return Conflict(new { message = "رقم الهاتف مسجل مسبقاً، يمكنك تسجيل الدخول مباشرة" });
 
         var lang = string.Equals(req.PreferredLanguage, "en", StringComparison.OrdinalIgnoreCase) ? "en" : "ar";
+        var utcNow = _timeProvider.UtcNow;
         var acc = new PatientAccount
         {
             FullName = req.FullName.Trim(),
             Phone = phone,
             Email = string.IsNullOrWhiteSpace(req.Email) ? null : req.Email.Trim(),
-            PasswordHash = BCrypt.Net.BCrypt.HashPassword(req.Password),
+            PasswordHash = _passwords.HashPassword(req.Password),
             PreferredLanguage = lang,
-            NotificationsEnabled = true
+            NotificationsEnabled = true,
+            IsActive = true,
+            LastLoginAtUtc = utcNow,
+            CreatedAt = utcNow
         };
 
         _db.PatientAccounts.Add(acc);
         await _db.SaveChangesAsync(ct);
 
-        var token = GeneratePatientJwt(acc);
+        var ip = HttpContext.Connection.RemoteIpAddress?.ToString();
+        var issued = await _tokens.CreatePatientSessionAsync(acc, Request.Headers.UserAgent.ToString(), ip, ct);
+        await _audit.LogAsync(
+            SecurityActorTypes.Patient, acc.Id.ToString(), null,
+            "PatientRegistered", "PatientAccount", acc.Id.ToString(), "Success",
+            new { ipAddress = ip }, ct);
+
         var profile = await BuildProfileDtoAsync(acc, ct);
-        return Ok(new PatientAuthResponse(token, profile));
+        return Ok(new PatientAuthResponse(issued.AccessToken, profile, issued.RefreshToken, issued.AccessExpiresAtUtc, issued.SessionId));
     }
 
+    [AllowAnonymous]
+    [EnableRateLimiting(MawaidiRateLimitPolicies.AuthLogin)]
     [HttpPost("auth/login")]
     public async Task<ActionResult<PatientAuthResponse>> Login([FromBody] PatientLoginRequest req, CancellationToken ct)
     {
         var phone = NormalizeJordanPhone(req.Phone);
+        var ip = HttpContext.Connection.RemoteIpAddress?.ToString();
+        var utcNow = _timeProvider.UtcNow;
         var acc = await _db.PatientAccounts.FirstOrDefaultAsync(p => p.Phone == phone, ct);
-        if (acc == null || !BCrypt.Net.BCrypt.Verify(req.Password, acc.PasswordHash))
-            return Unauthorized(new { message = "رقم الهاتف أو كلمة المرور غير صحيحة" });
 
-        var token = GeneratePatientJwt(acc);
+        if (acc == null)
+        {
+            await _audit.LogAsync(
+                SecurityActorTypes.Anonymous, phone, null,
+                "PatientLoginFailed", "PatientAccount", phone, "Failed",
+                new { reason = "NotFound", ipAddress = ip }, ct);
+            return Unauthorized(new { message = "رقم الهاتف أو كلمة المرور غير صحيحة" });
+        }
+
+        if (!acc.IsActive)
+        {
+            await _audit.LogAsync(
+                SecurityActorTypes.Patient, acc.Id.ToString(), null,
+                "PatientLoginFailed", "PatientAccount", acc.Id.ToString(), "Denied",
+                new { reason = "AccountDisabled", ipAddress = ip }, ct);
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = "تم تعطيل هذا الحساب" });
+        }
+
+        if (_passwords.IsLockedOut(acc.LockoutEndUtc, utcNow))
+        {
+            await _audit.LogAsync(
+                SecurityActorTypes.Patient, acc.Id.ToString(), null,
+                "PatientLoginLockedOut", "PatientAccount", acc.Id.ToString(), "LockedOut",
+                new { lockoutEndUtc = acc.LockoutEndUtc, ipAddress = ip }, ct);
+            return StatusCode(StatusCodes.Status423Locked, new { message = "تم قفل الحساب مؤقتاً بسبب تكرار محاولات الدخول الفاشلة" });
+        }
+
+        if (!_passwords.VerifyAndNeedsRehash(req.Password, acc.PasswordHash, out var upgradedHash))
+        {
+            var failed = acc.FailedLoginCount;
+            var lockoutEnd = acc.LockoutEndUtc;
+            var lockedNow = _passwords.RecordFailedAttempt(ref failed, ref lockoutEnd, utcNow);
+            acc.FailedLoginCount = failed;
+            acc.LockoutEndUtc = lockoutEnd;
+            await _db.SaveChangesAsync(ct);
+
+            await _audit.LogAsync(
+                SecurityActorTypes.Patient, acc.Id.ToString(), null,
+                lockedNow ? "AccountLockedOut" : "PatientLoginFailed",
+                "PatientAccount", acc.Id.ToString(),
+                lockedNow ? "LockedOut" : "Failed",
+                new { failedCount = failed, ipAddress = ip }, ct);
+
+            return lockedNow
+                ? StatusCode(StatusCodes.Status423Locked, new { message = "تم قفل الحساب مؤقتاً بسبب تكرار محاولات الدخول الفاشلة" })
+                : Unauthorized(new { message = "رقم الهاتف أو كلمة المرور غير صحيحة" });
+        }
+
+        var f = acc.FailedLoginCount;
+        var l = acc.LockoutEndUtc;
+        _passwords.ResetLockout(ref f, ref l);
+        acc.FailedLoginCount = f;
+        acc.LockoutEndUtc = l;
+        acc.LastLoginAtUtc = utcNow;
+        if (upgradedHash != null)
+            acc.PasswordHash = upgradedHash;
+        await _db.SaveChangesAsync(ct);
+
+        var issued = await _tokens.CreatePatientSessionAsync(acc, Request.Headers.UserAgent.ToString(), ip, ct);
+        await _audit.LogAsync(
+            SecurityActorTypes.Patient, acc.Id.ToString(), null,
+            "PatientLoginSuccess", "AuthSession", issued.SessionId.ToString(), "Success",
+            new { ipAddress = ip }, ct);
+
         var profile = await BuildProfileDtoAsync(acc, ct);
-        return Ok(new PatientAuthResponse(token, profile));
+        return Ok(new PatientAuthResponse(issued.AccessToken, profile, issued.RefreshToken, issued.AccessExpiresAtUtc, issued.SessionId));
+    }
+
+    [AllowAnonymous]
+    [EnableRateLimiting(MawaidiRateLimitPolicies.AuthRefresh)]
+    [HttpPost("auth/refresh")]
+    public async Task<IActionResult> Refresh([FromBody] RefreshTokenRequest req, CancellationToken ct)
+    {
+        var ip = HttpContext.Connection.RemoteIpAddress?.ToString();
+        var res = await _tokens.RefreshSessionAsync(req.RefreshToken, Request.Headers.UserAgent.ToString(), ip, ct);
+        if (!res.Success || res.Tokens == null)
+            return StatusCode(res.HttpStatusCode, new { error = res.ErrorCode, message = res.ErrorMessageAr });
+
+        return Ok(new
+        {
+            token = res.Tokens.AccessToken,
+            refreshToken = res.Tokens.RefreshToken,
+            sessionId = res.Tokens.SessionId,
+            expiresAtUtc = res.Tokens.AccessExpiresAtUtc,
+            refreshExpiresAtUtc = res.Tokens.RefreshExpiresAtUtc
+        });
     }
 
     [HttpGet("profile")]
-    [Authorize(Roles = "Patient")]
+    [Authorize(Policy = MawaidiPolicies.PatientOnly)]
     public async Task<ActionResult<PatientProfileDto>> GetProfile(CancellationToken ct)
     {
         var id = GetPatientId();
@@ -170,7 +244,7 @@ public class PatientAuthAndPortalController : ControllerBase
     }
 
     [HttpPut("profile")]
-    [Authorize(Roles = "Patient")]
+    [Authorize(Policy = MawaidiPolicies.PatientOnly)]
     public async Task<ActionResult<PatientProfileDto>> UpdateProfile([FromBody] PatientUpdateProfileRequest req, CancellationToken ct)
     {
         var id = GetPatientId();
@@ -192,7 +266,7 @@ public class PatientAuthAndPortalController : ControllerBase
     }
 
     [HttpGet("favorites")]
-    [Authorize(Roles = "Patient")]
+    [Authorize(Policy = MawaidiPolicies.PatientOnly)]
     public async Task<ActionResult<List<ClinicSummaryDto>>> GetFavorites(CancellationToken ct)
     {
         var phone = GetPatientPhone();
@@ -225,7 +299,7 @@ public class PatientAuthAndPortalController : ControllerBase
     }
 
     [HttpPost("favorites/{clinicId:int}")]
-    [Authorize(Roles = "Patient")]
+    [Authorize(Policy = MawaidiPolicies.PatientOnly)]
     public async Task<IActionResult> AddFavorite(int clinicId, CancellationToken ct)
     {
         var phone = GetPatientPhone();
@@ -250,7 +324,7 @@ public class PatientAuthAndPortalController : ControllerBase
     }
 
     [HttpDelete("favorites/{clinicId:int}")]
-    [Authorize(Roles = "Patient")]
+    [Authorize(Policy = MawaidiPolicies.PatientOnly)]
     public async Task<IActionResult> RemoveFavorite(int clinicId, CancellationToken ct)
     {
         var phone = GetPatientPhone();
@@ -267,7 +341,7 @@ public class PatientAuthAndPortalController : ControllerBase
     }
 
     [HttpGet("notifications")]
-    [Authorize(Roles = "Patient")]
+    [Authorize(Policy = MawaidiPolicies.PatientOnly)]
     public async Task<IActionResult> GetNotifications(CancellationToken ct)
     {
         var phone = GetPatientPhone();
@@ -342,7 +416,7 @@ public class PatientAuthAndPortalController : ControllerBase
     }
 
     [HttpPatch("notifications/{id:int}/read")]
-    [Authorize(Roles = "Patient")]
+    [Authorize(Policy = MawaidiPolicies.PatientOnly)]
     public async Task<IActionResult> MarkRead(int id, CancellationToken ct)
     {
         var phone = GetPatientPhone();
@@ -357,7 +431,7 @@ public class PatientAuthAndPortalController : ControllerBase
     }
 
     [HttpPatch("notifications/read-all")]
-    [Authorize(Roles = "Patient")]
+    [Authorize(Policy = MawaidiPolicies.PatientOnly)]
     public async Task<IActionResult> MarkAllRead(CancellationToken ct)
     {
         var phone = GetPatientPhone();

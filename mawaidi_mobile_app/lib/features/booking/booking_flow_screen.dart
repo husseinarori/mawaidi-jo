@@ -41,6 +41,8 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
   bool _loadingSlots = false;
   bool _submitting = false;
   String? _slotsError;
+  String? _idempotencyKey;
+  String? _idempotencyScope;
 
   final _nameCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
@@ -128,7 +130,18 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
     }
   }
 
+  String _resolveBookingIdempotencyKey() {
+    final scope = '${widget.clinic.id}|${_doctorId ?? 0}|${_isoDate(_selectedDate)}|${_selectedSlot ?? ''}';
+    if (_idempotencyKey == null || _idempotencyScope != scope) {
+      _idempotencyScope = scope;
+      final micros = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
+      _idempotencyKey = 'mwd-${widget.clinic.id}-${_doctorId ?? 0}-$micros';
+    }
+    return _idempotencyKey!;
+  }
+
   Future<void> _submitBooking() async {
+    if (_submitting) return;
     final lang = widget.appState.lang;
     final name = _nameCtrl.text.trim();
     final phone = _phoneCtrl.text.trim();
@@ -139,6 +152,7 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
       return;
     }
 
+    final idemKey = _resolveBookingIdempotencyKey();
     setState(() => _submitting = true);
     try {
       final appt = await widget.appState.repo.createAppointment(
@@ -150,7 +164,10 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
         patientNotes: _notesCtrl.text,
         appointmentDate: _isoDate(_selectedDate),
         startTime: _selectedSlot!,
+        idempotencyKey: idemKey,
       );
+      _idempotencyKey = null;
+      _idempotencyScope = null;
       await widget.appState.saveGuestContact(name: name, phone: phone);
       await widget.appState.refreshNotifications();
       if (!mounted) return;
@@ -192,8 +209,13 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
       );
     } on ApiException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      final msg = e.statusCode == 409
+          ? AppStrings.tr(lang, 'الموعد لم يعد متاحاً، يرجى اختيار وقت آخر.', e.message)
+          : e.message;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
       if (e.statusCode == 409) {
+        _idempotencyKey = null;
+        _idempotencyScope = null;
         await _loadSlots();
         setState(() => _step = 1);
       }
@@ -325,7 +347,7 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
         ),
         const SizedBox(height: 8),
         SizedBox(
-          height: 76,
+          height: 82,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             itemCount: days.length,
@@ -342,7 +364,7 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
                 },
                 child: Container(
                   width: 72,
-                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
                   decoration: BoxDecoration(
                     color: selected ? MwdColors.primary : MwdColors.surface,
                     borderRadius: BorderRadius.circular(14),

@@ -20,24 +20,44 @@ let hasLoadedOnce = false;
 let lastLoadError = false;
 let lastAutoApprove = null;
 let activeDrawerApptId = null;
+let refreshInFlightPromise = null;
+let portalNotificationEvents = null;
+const inFlightPortalActions = new Set();
 
 // Appointments pagination
 let apptPage = 1;
 const APPT_PAGE_SIZE = 10;
 
-// Calendar state
+// Calendar state — always anchored to Jordan (Asia/Amman) calendar date
 function formatLocalIso(d) {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Amman",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit"
+    }).format(d);
+  } catch {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }
 }
 
 let calMode = "day";
 let calCursorDate = formatLocalIso(new Date());
 
 function getToken() { return sessionStorage.getItem("mwd_clinic_token") || ""; }
-function setToken(t) { sessionStorage.setItem("mwd_clinic_token", t); }
+function setToken(t) {
+  if (t) sessionStorage.setItem("mwd_clinic_token", t);
+  else sessionStorage.removeItem("mwd_clinic_token");
+}
+function getRefreshToken() { return sessionStorage.getItem("mwd_clinic_refresh") || ""; }
+function setRefreshToken(rt) {
+  if (rt) sessionStorage.setItem("mwd_clinic_refresh", rt);
+  else sessionStorage.removeItem("mwd_clinic_refresh");
+}
 
 function getStoredUser() {
   if (currentClinicUser) return currentClinicUser;
@@ -131,11 +151,74 @@ function applyRoleVisibility() {
   }
 }
 
-function authHeaders() {
-  return {
-    "Content-Type": "application/json",
-    "Authorization": "Bearer " + getToken()
-  };
+function authHeaders(isFormData = false) {
+  const h = { "Authorization": "Bearer " + getToken() };
+  if (!isFormData) h["Content-Type"] = "application/json";
+  return h;
+}
+
+async function refreshPortalSession() {
+  if (refreshInFlightPromise) return refreshInFlightPromise;
+
+  refreshInFlightPromise = (async () => {
+    const rt = getRefreshToken();
+    if (!rt) return false;
+    try {
+      const res = await fetch(`${API_ROOT}/auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refreshToken: rt })
+      });
+      if (!res.ok) return false;
+      const d = await res.json().catch(() => ({}));
+      const newTok = d.token || d.Token || "";
+      const newRt = d.refreshToken || d.RefreshToken || "";
+      if (!newTok) return false;
+      setToken(newTok);
+      if (newRt) setRefreshToken(newRt);
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      refreshInFlightPromise = null;
+    }
+  })();
+
+  return refreshInFlightPromise;
+}
+
+async function portalFetch(url, opts = {}, retryOn401 = true) {
+  const isFormData = typeof FormData !== "undefined" && opts.body instanceof FormData;
+  const headers = { ...authHeaders(isFormData), ...(opts.headers || {}) };
+  const res = await fetch(url, { ...opts, headers });
+
+  const isRefreshOrLogin = url.includes("/auth/refresh") || url.includes("/portal/login");
+  if (res.status === 401 && retryOn401 && !isRefreshOrLogin) {
+    const refreshed = await refreshPortalSession();
+    if (refreshed) {
+      return portalFetch(url, opts, false);
+    }
+    logout(true);
+    return res;
+  }
+
+  if (res.status === 401) {
+    logout(true);
+    return res;
+  }
+
+  if (res.status === 403) {
+    MawaidiUI.toast(MawaidiUI.t("accessDeniedToast"), "err");
+  } else if (res.status === 429) {
+    MawaidiUI.toast(
+      MawaidiUI.getLang() === "en"
+        ? "Too many requests. Please wait a moment."
+        : "تم إرسال طلبات كثيرة خلال وقت قصير، يرجى الانتظار قليلاً.",
+      "err"
+    );
+  }
+
+  return res;
 }
 
 function applyTranslations() {
@@ -312,7 +395,9 @@ async function loginClinic() {
     }
 
     const token = data.token || data.Token || "";
+    const refreshTok = data.refreshToken || data.RefreshToken || "";
     setToken(token);
+    if (refreshTok) sessionStorage.setItem("mwd_clinic_refresh", refreshTok);
     setStoredUser({
       id: data.clinicUserId || data.ClinicUserId || 0,
       fullName: data.fullName || data.FullName || data.nameAr || loginIdentifier,
@@ -345,8 +430,20 @@ function setClinicMeta(name, code) {
   if (el("profileClinicName")) el("profileClinicName").textContent = safeName;
 }
 
-function logout() {
-  sessionStorage.removeItem("mwd_clinic_token");
+function logout(sessionExpired = false) {
+  const activeTok = getToken();
+  const activeRef = getRefreshToken();
+  setToken("");
+  setRefreshToken("");
+  refreshInFlightPromise = null;
+  portalNotificationEvents = null;
+  if (!sessionExpired && activeTok) {
+    fetch(`${API_ROOT}/auth/logout`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": `Bearer ${activeTok}` },
+      body: JSON.stringify({ refreshToken: activeRef || null })
+    }).catch(() => {});
+  }
   setStoredUser(null);
   if (portalSyncTimer) clearInterval(portalSyncTimer);
   hasLoadedOnce = false;
@@ -361,6 +458,15 @@ function logout() {
   closeScheduleLeavesModal();
   document.getElementById("portalSection").classList.add("hidden");
   document.getElementById("loginSection").classList.remove("hidden");
+  if (sessionExpired === true) {
+    showBanner(
+      "loginMsg",
+      MawaidiUI.getLang() === "en"
+        ? "Your session has expired. Please log in again."
+        : "انتهت صلاحية الجلسة، يرجى تسجيل الدخول مجدداً.",
+      "err"
+    );
+  }
 }
 
 function enterPortal() {
@@ -395,14 +501,15 @@ async function loadPortalData(silent = false, showSkeleton = false) {
 
   try {
     const t = Date.now();
-    const [dashRes, apptsRes] = await Promise.all([
-      fetch(`${API_ROOT}/portal/dashboard?_t=${t}`, { headers: authHeaders(), cache: "no-store" }),
-      fetch(`${API_ROOT}/portal/appointments?_t=${t}`, { headers: authHeaders(), cache: "no-store" })
+    const [dashRes, apptsRes, eventsRes] = await Promise.all([
+      portalFetch(`${API_ROOT}/portal/dashboard?_t=${t}`, { cache: "no-store" }),
+      portalFetch(`${API_ROOT}/portal/appointments?_t=${t}`, { cache: "no-store" }),
+      portalFetch(`${API_ROOT}/portal/notifications/events?_t=${t}`, { cache: "no-store" }).catch(() => null)
     ]);
 
     if (dashRes.status === 401 || apptsRes.status === 401) {
       isSyncingPortal = false;
-      return logout();
+      return;
     }
 
     if (!dashRes.ok || !apptsRes.ok) {
@@ -411,6 +518,9 @@ async function loadPortalData(silent = false, showSkeleton = false) {
 
     dashboardData = await dashRes.json();
     allAppointments = await apptsRes.json();
+    if (eventsRes && eventsRes.ok) {
+      portalNotificationEvents = await eventsRes.json().catch(() => null);
+    }
     currentClinicId = dashboardData.clinicId;
     if (dashboardData.currentUser) {
       setStoredUser({
@@ -473,7 +583,7 @@ document.addEventListener("visibilitychange", () => {
 async function loadSpecialties() {
   if (!getToken()) return;
   try {
-    const res = await fetch(`${API_ROOT}/portal/specialties`, { headers: authHeaders(), cache: "no-store" });
+    const res = await portalFetch(`${API_ROOT}/portal/specialties`, { cache: "no-store" });
     if (!res.ok) return;
     portalSpecialties = await res.json();
     populateSpecialtySelect();
@@ -503,7 +613,7 @@ async function loadDoctorsForManual(clinicIdOverride = null) {
 
   const manualSel = document.getElementById("manualDoctorId");
   try {
-    const res = await fetch(`${API_ROOT}/portal/doctors?_t=${Date.now()}`, { headers: authHeaders(), cache: "no-store" });
+    const res = await portalFetch(`${API_ROOT}/portal/doctors?_t=${Date.now()}`, { cache: "no-store" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     portalDoctors = await res.json();
 
@@ -661,6 +771,24 @@ function renderNotificationsPopover() {
       <span>${MawaidiUI.escapeHtml(ev.patientName)} &bull; ${MawaidiUI.escapeHtml(MawaidiUI.statusText(ev.newStatus))}</span>
     </button>
   `).join("");
+
+  const outboxEvs = portalNotificationEvents?.outboxEvents || [];
+  if (outboxEvs.length) {
+    html += `<div style="padding:6px 12px;font-size:11px;font-weight:700;color:var(--mwd-text-muted);border-top:1px solid var(--mwd-border);background:var(--mwd-surface-subtle);">Outbox &amp; Webhook Events</div>`;
+    html += outboxEvs.slice(0, 4).map(ev => {
+      const badgeCls = ev.status === "Processed" ? "ok" : (ev.status === "Failed" ? "bad" : "warn");
+      return `
+        <div class="mwd-popover-item" style="cursor:default;">
+          <div style="display:flex;justify-content:space-between;gap:8px;width:100%;align-items:center;">
+            <strong class="mwd-num">${MawaidiUI.escapeHtml(ev.eventType)}</strong>
+            <span class="mwd-badge ${badgeCls}">${MawaidiUI.escapeHtml(ev.status)}</span>
+          </div>
+          <span class="mwd-num" style="font-size:11px;color:var(--mwd-text-muted);">${MawaidiUI.escapeHtml(ev.correlationId || "")}</span>
+        </div>
+      `;
+    }).join("");
+  }
+
   list.innerHTML = html;
 }
 
@@ -809,11 +937,10 @@ async function openDetailsDrawer(id, silentRefresh = false) {
   }
 
   try {
-    const res = await fetch(`${API_ROOT}/portal/appointments/${id}?_t=${Date.now()}`, {
-      headers: authHeaders(),
+    const res = await portalFetch(`${API_ROOT}/portal/appointments/${id}?_t=${Date.now()}`, {
       cache: "no-store"
     });
-    if (res.status === 401) return logout();
+    if (res.status === 401) return;
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
     const d = await res.json();
@@ -1191,9 +1318,8 @@ async function handleDoctorPhotoSelected(input) {
   try {
     const fd = new FormData();
     fd.append("file", file);
-    const res = await fetch(`${API_ROOT}/portal/doctors/upload-photo`, {
+    const res = await portalFetch(`${API_ROOT}/portal/doctors/upload-photo`, {
       method: "POST",
-      headers: { "Authorization": "Bearer " + getToken() },
       body: fd
     });
     const d = await res.json().catch(() => ({}));
@@ -1293,9 +1419,8 @@ async function submitDoctorModal() {
   try {
     const isEdit = !!doctorId;
     const url = isEdit ? `${API_ROOT}/portal/doctors/${doctorId}` : `${API_ROOT}/portal/doctors`;
-    const res = await fetch(url, {
+    const res = await portalFetch(url, {
       method: isEdit ? "PUT" : "POST",
-      headers: authHeaders(),
       body: JSON.stringify(payload)
     });
     const d = await res.json().catch(() => ({}));
@@ -1314,10 +1439,12 @@ async function submitDoctorModal() {
 
 async function toggleDoctorStatus(doctorId, nextIsActive) {
   if (!isClinicOwner()) return MawaidiUI.toast(MawaidiUI.t("accessDeniedToast"), "err");
+  const key = `doc-status:${doctorId}`;
+  if (inFlightPortalActions.has(key)) return;
+  inFlightPortalActions.add(key);
   try {
-    const res = await fetch(`${API_ROOT}/portal/doctors/${doctorId}/status`, {
+    const res = await portalFetch(`${API_ROOT}/portal/doctors/${doctorId}/status`, {
       method: "PATCH",
-      headers: authHeaders(),
       body: JSON.stringify({ isActive: nextIsActive })
     });
     const d = await res.json().catch(() => ({}));
@@ -1328,6 +1455,8 @@ async function toggleDoctorStatus(doctorId, nextIsActive) {
     }
   } catch (err) {
     MawaidiUI.toast(MawaidiUI.t("errorDesc"), "err");
+  } finally {
+    inFlightPortalActions.delete(key);
   }
 }
 
@@ -1441,9 +1570,8 @@ async function saveDoctorSchedules() {
   const btn = document.getElementById("saveScheduleBtn");
   btn.disabled = true;
   try {
-    const res = await fetch(`${API_ROOT}/portal/doctors/${doctorId}/schedules`, {
+    const res = await portalFetch(`${API_ROOT}/portal/doctors/${doctorId}/schedules`, {
       method: "PUT",
-      headers: authHeaders(),
       body: JSON.stringify({ schedules })
     });
     const d = await res.json().catch(() => ({}));
@@ -1473,9 +1601,8 @@ async function addDoctorLeave() {
   const btn = document.getElementById("addLeaveBtn");
   btn.disabled = true;
   try {
-    const res = await fetch(`${API_ROOT}/portal/doctors/${doctorId}/leaves`, {
+    const res = await portalFetch(`${API_ROOT}/portal/doctors/${doctorId}/leaves`, {
       method: "POST",
-      headers: authHeaders(),
       body: JSON.stringify({ date, startTime, endTime, reasonAr })
     });
     const d = await res.json().catch(() => ({}));
@@ -1497,10 +1624,12 @@ async function addDoctorLeave() {
 
 async function deleteDoctorLeave(doctorId, leaveId) {
   if (!isClinicOwner()) return MawaidiUI.toast(MawaidiUI.t("accessDeniedToast"), "err");
+  const key = `leave-del:${doctorId}:${leaveId}`;
+  if (inFlightPortalActions.has(key)) return;
+  inFlightPortalActions.add(key);
   try {
-    const res = await fetch(`${API_ROOT}/portal/doctors/${doctorId}/leaves/${leaveId}`, {
-      method: "DELETE",
-      headers: authHeaders()
+    const res = await portalFetch(`${API_ROOT}/portal/doctors/${doctorId}/leaves/${leaveId}`, {
+      method: "DELETE"
     });
     const d = await res.json().catch(() => ({}));
     MawaidiUI.toast(d.message || "Deleted", res.ok ? "ok" : "err");
@@ -1511,6 +1640,8 @@ async function deleteDoctorLeave(doctorId, leaveId) {
     }
   } catch (err) {
     MawaidiUI.toast(MawaidiUI.t("errorDesc"), "err");
+  } finally {
+    inFlightPortalActions.delete(key);
   }
 }
 
@@ -1518,22 +1649,28 @@ async function deleteDoctorLeave(doctorId, leaveId) {
    Lifecycle Actions & Modals
    ========================================================================== */
 async function postLifecycleAction(id, endpoint, bodyObj = null) {
+  const key = `appt:${id}:${endpoint}`;
+  if (inFlightPortalActions.has(key)) return false;
+  inFlightPortalActions.add(key);
   try {
-    const res = await fetch(`${API_ROOT}/portal/appointments/${id}/${endpoint}`, {
+    const res = await portalFetch(`${API_ROOT}/portal/appointments/${id}/${endpoint}`, {
       method: "POST",
-      headers: authHeaders(),
       body: bodyObj ? JSON.stringify(bodyObj) : undefined
     });
     const d = await res.json().catch(() => ({}));
     MawaidiUI.toast(d.message || "Updated", res.ok ? "ok" : "err");
-    await loadPortalData(false, false);
-    if (activeDrawerApptId === Number(id)) {
-      await openDetailsDrawer(id, true);
+    if (res.ok) {
+      await loadPortalData(false, false);
+      if (activeDrawerApptId === Number(id)) {
+        await openDetailsDrawer(id, true);
+      }
     }
     return res.ok;
   } catch (err) {
     MawaidiUI.toast(MawaidiUI.t("errorDesc"), "err");
     return false;
+  } finally {
+    inFlightPortalActions.delete(key);
   }
 }
 
@@ -1627,11 +1764,11 @@ async function createManualAppointment() {
   };
 
   const btn = document.getElementById("manualSubmitBtn");
+  if (btn.disabled) return;
   btn.disabled = true;
   try {
-    const res = await fetch(`${API_ROOT}/portal/appointments/manual`, {
+    const res = await portalFetch(`${API_ROOT}/portal/appointments/manual`, {
       method: "POST",
-      headers: authHeaders(),
       body: JSON.stringify(payload)
     });
     const d = await res.json().catch(() => ({}));
@@ -1660,9 +1797,8 @@ async function saveSettings() {
     webhookUrl: document.getElementById("setWebhookUrl").value.trim() || null
   };
   try {
-    const res = await fetch(`${API_ROOT}/portal/settings`, {
+    const res = await portalFetch(`${API_ROOT}/portal/settings`, {
       method: "PUT",
-      headers: authHeaders(),
       body: JSON.stringify(payload)
     });
     const d = await res.json().catch(() => ({}));
@@ -1683,8 +1819,8 @@ async function loadStaffList() {
   const tbody = document.getElementById("staffTableBody");
   if (tbody) tbody.innerHTML = MawaidiUI.renderTableSkeleton(6, 3);
   try {
-    const res = await fetch(`${API_ROOT}/portal/staff?_t=${Date.now()}`, { headers: authHeaders(), cache: "no-store" });
-    if (res.status === 401) return logout();
+    const res = await portalFetch(`${API_ROOT}/portal/staff?_t=${Date.now()}`, { cache: "no-store" });
+    if (res.status === 401) return;
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     portalStaff = await res.json();
     renderStaffList();
@@ -1736,9 +1872,8 @@ async function createStaffUser() {
   const btn = document.getElementById("createStaffBtn");
   btn.disabled = true;
   try {
-    const res = await fetch(`${API_ROOT}/portal/staff`, {
+    const res = await portalFetch(`${API_ROOT}/portal/staff`, {
       method: "POST",
-      headers: authHeaders(),
       body: JSON.stringify({ fullName, usernameOrEmail, password, role })
     });
     const d = await res.json().catch(() => ({}));
@@ -1758,10 +1893,12 @@ async function createStaffUser() {
 
 async function toggleStaffStatus(userId, nextIsActive) {
   if (!isClinicOwner()) return MawaidiUI.toast(MawaidiUI.t("accessDeniedToast"), "err");
+  const key = `staff-status:${userId}`;
+  if (inFlightPortalActions.has(key)) return;
+  inFlightPortalActions.add(key);
   try {
-    const res = await fetch(`${API_ROOT}/portal/staff/${userId}/status`, {
+    const res = await portalFetch(`${API_ROOT}/portal/staff/${userId}/status`, {
       method: "PATCH",
-      headers: authHeaders(),
       body: JSON.stringify({ isActive: nextIsActive })
     });
     const d = await res.json().catch(() => ({}));
@@ -1769,6 +1906,8 @@ async function toggleStaffStatus(userId, nextIsActive) {
     if (res.ok) await loadStaffList();
   } catch (err) {
     MawaidiUI.toast(MawaidiUI.t("errorDesc"), "err");
+  } finally {
+    inFlightPortalActions.delete(key);
   }
 }
 
@@ -1777,8 +1916,8 @@ async function loadBlockedPatients() {
   const tbody = document.getElementById("blockedTableBody");
   if (tbody) tbody.innerHTML = MawaidiUI.renderTableSkeleton(4, 3);
   try {
-    const res = await fetch(`${API_ROOT}/portal/blocked-patients?_t=${Date.now()}`, { headers: authHeaders(), cache: "no-store" });
-    if (res.status === 401) return logout();
+    const res = await portalFetch(`${API_ROOT}/portal/blocked-patients?_t=${Date.now()}`, { cache: "no-store" });
+    if (res.status === 401) return;
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     portalBlockedPatients = await res.json();
     renderBlockedPatients();
@@ -1814,9 +1953,8 @@ async function blockPatientPhone() {
   const btn = document.getElementById("blockPhoneSubmitBtn");
   btn.disabled = true;
   try {
-    const res = await fetch(`${API_ROOT}/portal/blocked-patients`, {
+    const res = await portalFetch(`${API_ROOT}/portal/blocked-patients`, {
       method: "POST",
-      headers: authHeaders(),
       body: JSON.stringify({ patientPhone, reasonAr })
     });
     const d = await res.json().catch(() => ({}));
@@ -1834,16 +1972,20 @@ async function blockPatientPhone() {
 }
 
 async function unblockPatientPhone(phone) {
+  const key = `unblock:${phone}`;
+  if (inFlightPortalActions.has(key)) return;
+  inFlightPortalActions.add(key);
   try {
-    const res = await fetch(`${API_ROOT}/portal/blocked-patients/${encodeURIComponent(phone)}`, {
-      method: "DELETE",
-      headers: authHeaders()
+    const res = await portalFetch(`${API_ROOT}/portal/blocked-patients/${encodeURIComponent(phone)}`, {
+      method: "DELETE"
     });
     const d = await res.json().catch(() => ({}));
     MawaidiUI.toast(d.message || "Unblocked", res.ok ? "ok" : "err");
     if (res.ok) await loadBlockedPatients();
   } catch (err) {
     MawaidiUI.toast(MawaidiUI.t("errorDesc"), "err");
+  } finally {
+    inFlightPortalActions.delete(key);
   }
 }
 

@@ -595,9 +595,11 @@
   function formatDateTimeIso(iso) {
     if (!iso) return "—";
     try {
-      const d = new Date(iso);
+      const normalized = /[Zz]|[+-]\d{2}:\d{2}$/.test(String(iso)) ? String(iso) : `${iso}Z`;
+      const d = new Date(normalized);
       if (isNaN(d.getTime())) return String(iso);
       return d.toLocaleString(getLang() === "en" ? "en-GB" : "ar-JO", {
+        timeZone: "Asia/Amman",
         year: "numeric",
         month: "2-digit",
         day: "2-digit",

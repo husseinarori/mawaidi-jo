@@ -13,13 +13,19 @@ public class ClinicIntegrationController : ControllerBase
 {
     private readonly AppDbContext _db;
     private readonly IWebhookQueue _webhookQueue;
-    private readonly IBookingLifecycleService _lifecycle;
+    private readonly IBookingTransactionService _bookingTx;
+    private readonly IOutboxService? _outbox;
 
-    public ClinicIntegrationController(AppDbContext db, IWebhookQueue webhookQueue, IBookingLifecycleService lifecycle)
+    public ClinicIntegrationController(
+        AppDbContext db,
+        IWebhookQueue webhookQueue,
+        IBookingTransactionService bookingTx,
+        IOutboxService? outbox = null)
     {
         _db = db;
         _webhookQueue = webhookQueue;
-        _lifecycle = lifecycle;
+        _bookingTx = bookingTx;
+        _outbox = outbox;
     }
 
     private async Task<Clinic?> AuthenticateClinicAsync(CancellationToken ct)
@@ -139,26 +145,33 @@ public class ClinicIntegrationController : ControllerBase
         if (clinic == null)
             return Unauthorized(new { message = "مفتاح API غير صالح" });
 
-        var appt = await _db.Appointments
-            .FirstOrDefaultAsync(a => a.BookingReference == bookingReference && a.ClinicId == clinic.Id, ct);
+        var res = await _bookingTx.TransitionStatusAsync(
+            appointmentId: null,
+            bookingReference: bookingReference,
+            scopedClinicId: clinic.Id,
+            targetStatus: request.NewStatus,
+            actorRole: StatusActorRole.ExternalClinic,
+            changedBy: $"ExternalClinic:{clinic.ClinicCode}",
+            source: "ExternalClinic",
+            reason: "ExternalSystemStatusUpdate",
+            notes: request.ExternalClinicAppointmentId,
+            clinicDecisionNote: null,
+            externalClinicAppointmentId: request.ExternalClinicAppointmentId,
+            webhookEventType: request.NewStatus == AppointmentStatus.CancelledByClinic ? "appointment.cancelled" : null,
+            ct: ct);
 
-        if (appt == null)
-            return NotFound(new { message = "الموعد غير موجود لهذه العيادة" });
-
-        if (!_lifecycle.CanTransition(appt.Status, request.NewStatus, StatusActorRole.ExternalClinic))
-            return BadRequest(new { message = "انتقال الحالة غير مسموح من النظام الخارجي" });
-
-        if (!string.IsNullOrWhiteSpace(request.ExternalClinicAppointmentId))
-            appt.ExternalClinicAppointmentId = request.ExternalClinicAppointmentId.Trim();
-
-        _lifecycle.RecordTransition(appt, request.NewStatus, StatusActorRole.ExternalClinic, $"ExternalClinic:{clinic.ClinicCode}", "ExternalSystemStatusUpdate", request.ExternalClinicAppointmentId);
-        await _db.SaveChangesAsync(ct);
-
-        if (request.NewStatus == AppointmentStatus.CancelledByClinic)
+        if (!res.Success)
         {
-            await _webhookQueue.EnqueueAsync(new WebhookJob(appt.Id, "appointment.cancelled"), ct);
+            return StatusCode(res.HttpStatusCode, new
+            {
+                error = res.ErrorCode,
+                message = res.HttpStatusCode == StatusCodes.Status404NotFound
+                    ? "الموعد غير موجود لهذه العيادة"
+                    : "انتقال الحالة غير مسموح من النظام الخارجي"
+            });
         }
 
+        var appt = res.Data!;
         return Ok(new
         {
             message = "تم تحديث حالة الموعد بنجاح",
@@ -198,7 +211,25 @@ public class ClinicIntegrationController : ControllerBase
         if (log == null)
             return NotFound(new { message = "سجل الـ Webhook غير موجود" });
 
-        await _webhookQueue.EnqueueAsync(new WebhookJob(log.AppointmentId, log.EventType), ct);
+        if (_outbox != null)
+        {
+            var appt = await _db.Appointments.AsNoTracking().FirstOrDefaultAsync(a => a.Id == log.AppointmentId, ct);
+            if (appt != null)
+            {
+                _outbox.QueueAppointmentEvent(
+                    OutboxEventTypes.AppointmentConfirmed,
+                    appt,
+                    webhookEventType: log.EventType,
+                    correlationId: appt.BookingReference,
+                    idempotencyKey: $"webhook-retry:{log.Id}:{Guid.NewGuid():N}");
+                await _db.SaveChangesAsync(ct);
+            }
+        }
+        else
+        {
+            await _webhookQueue.EnqueueAsync(new WebhookJob(log.AppointmentId, log.EventType), ct);
+        }
+
         return Ok(new { message = "تمت إعادة جدولة إرسال الـ Webhook في الطابور الخلفي" });
     }
 }

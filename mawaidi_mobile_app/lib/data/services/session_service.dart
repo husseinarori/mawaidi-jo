@@ -1,7 +1,73 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+abstract class SecureTokenStore {
+  Future<String?> read(String key);
+  Future<void> write(String key, String value);
+  Future<void> delete(String key);
+}
+
+class FlutterSecureTokenStore implements SecureTokenStore {
+  static const _storage = FlutterSecureStorage(
+    aOptions: AndroidOptions(),
+    webOptions: WebOptions(dbName: 'MawaidiSecureStore', publicKey: 'MawaidiAuthKey'),
+  );
+
+  @override
+  Future<String?> read(String key) async {
+    try {
+      return await _storage.read(key: key);
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> write(String key, String value) async {
+    try {
+      await _storage.write(key: key, value: value);
+    } on MissingPluginException {
+      // Ignore in headless widget tests without platform channels registered
+    } on PlatformException {
+      // Ignore platform errors safely
+    }
+  }
+
+  @override
+  Future<void> delete(String key) async {
+    try {
+      await _storage.delete(key: key);
+    } on MissingPluginException {
+      // Ignore in headless widget tests without platform channels registered
+    } on PlatformException {
+      // Ignore platform errors safely
+    }
+  }
+}
+
+class InMemorySecureTokenStore implements SecureTokenStore {
+  final Map<String, String> _values = {};
+
+  @override
+  Future<String?> read(String key) async => _values[key];
+
+  @override
+  Future<void> write(String key, String value) async {
+    _values[key] = value;
+  }
+
+  @override
+  Future<void> delete(String key) async {
+    _values.remove(key);
+  }
+}
 
 class SessionService {
   static const _kToken = 'mwd_patient_token';
+  static const _kRefreshToken = 'mwd_patient_refresh_token';
   static const _kName = 'patient_name';
   static const _kPhone = 'patient_phone';
   static const _kEmail = 'patient_email';
@@ -11,18 +77,53 @@ class SessionService {
   static const _kFavIds = 'mwd_local_fav_clinic_ids';
   static const _kFavDocIds = 'mwd_local_fav_doctor_ids';
 
+  final SecureTokenStore _tokenStore;
+
+  SessionService({SecureTokenStore? tokenStore})
+      : _tokenStore = tokenStore ?? FlutterSecureTokenStore();
+
   Future<String?> getToken() async {
+    final t = await _tokenStore.read(_kToken);
+    if (t != null && t.isNotEmpty) return t;
+    // Ensure legacy plaintext SharedPreferences entry is scrubbed if present
     final prefs = await SharedPreferences.getInstance();
-    final t = prefs.getString(_kToken);
-    return (t == null || t.isEmpty) ? null : t;
+    if (prefs.containsKey(_kToken)) {
+      await prefs.remove(_kToken);
+    }
+    return null;
   }
 
   Future<void> setToken(String? token) async {
     final prefs = await SharedPreferences.getInstance();
-    if (token == null || token.isEmpty) {
+    if (prefs.containsKey(_kToken)) {
       await prefs.remove(_kToken);
+    }
+    if (token == null || token.isEmpty) {
+      await _tokenStore.delete(_kToken);
     } else {
-      await prefs.setString(_kToken, token);
+      await _tokenStore.write(_kToken, token);
+    }
+  }
+
+  Future<String?> getRefreshToken() async {
+    final t = await _tokenStore.read(_kRefreshToken);
+    if (t != null && t.isNotEmpty) return t;
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.containsKey(_kRefreshToken)) {
+      await prefs.remove(_kRefreshToken);
+    }
+    return null;
+  }
+
+  Future<void> setRefreshToken(String? refreshToken) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.containsKey(_kRefreshToken)) {
+      await prefs.remove(_kRefreshToken);
+    }
+    if (refreshToken == null || refreshToken.isEmpty) {
+      await _tokenStore.delete(_kRefreshToken);
+    } else {
+      await _tokenStore.write(_kRefreshToken, refreshToken);
     }
   }
 
@@ -97,7 +198,10 @@ class SessionService {
   }
 
   Future<void> clearAuth() async {
+    await _tokenStore.delete(_kToken);
+    await _tokenStore.delete(_kRefreshToken);
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kToken);
+    await prefs.remove(_kRefreshToken);
   }
 }

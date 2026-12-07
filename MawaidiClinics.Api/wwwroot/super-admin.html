@@ -269,11 +269,11 @@
       <form id="loginForm">
         <div class="form-group">
           <label>اسم المستخدم</label>
-          <input type="text" id="usernameInput" value="admin" required />
+          <input type="text" id="usernameInput" autocomplete="username" placeholder="admin" required />
         </div>
         <div class="form-group">
           <label>كلمة المرور</label>
-          <input type="password" id="passwordInput" value="Mawaidi@SuperAdmin2026" required />
+          <input type="password" id="passwordInput" autocomplete="current-password" placeholder="أدخل كلمة المرور" required />
         </div>
         <button type="submit" class="btn btn-primary">دخول إلى اللوحة</button>
         <div class="error-msg" id="loginError"></div>
@@ -293,6 +293,7 @@
           <button class="nav-btn" data-sec="patients">إدارة المرضى</button>
           <button class="nav-btn" data-sec="appointments">جميع المواعيد</button>
           <button class="nav-btn" data-sec="webhooks">سجل الـ Webhooks</button>
+          <button class="nav-btn" data-sec="outbox">Outbox والإشعارات</button>
         </div>
       </div>
       <button class="btn btn-danger" id="logoutBtn">تسجيل الخروج</button>
@@ -380,10 +381,6 @@
             <div>
               <label>مدة الجلسة (دقيقة)</label>
               <input id="docSlotMinutes" type="number" value="20" min="10" />
-            </div>
-            <div>
-              <label>مفتاح الإدارة (X-Admin-Key)</label>
-              <input id="adminApiKeyInput" type="text" value="mawaidi_admin_secret_2026" />
             </div>
           </div>
           <button class="btn-primary" onclick="createDoctorAdmin()">إضافة الطبيب</button>
@@ -554,6 +551,61 @@
           </table>
         </div>
       </section>
+
+      <section class="section" id="sec-outbox">
+        <div class="stats-grid" id="outboxStatsGrid">
+          <div class="stat-card"><div class="stat-label">قيد الانتظار (Pending)</div><div class="stat-val" id="obPending">0</div></div>
+          <div class="stat-card"><div class="stat-label">قيد المعالجة (Processing)</div><div class="stat-val" id="obProcessing">0</div></div>
+          <div class="stat-card"><div class="stat-label">تمت المعالجة (Processed)</div><div class="stat-val" id="obProcessed">0</div></div>
+          <div class="stat-card"><div class="stat-label">فاشلة (Failed)</div><div class="stat-val" id="obFailed">0</div></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h3>حالة مزودي الإشعارات الخارجيين (بدون أسرار)</h3>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>القناة</th>
+                <th>المزود</th>
+                <th>مفعل</th>
+                <th>بيانات الاعتماد</th>
+                <th>المتغيرات المطلوبة</th>
+              </tr>
+            </thead>
+            <tbody id="providersStatusBody"></tbody>
+          </table>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h3>طابور Transactional Outbox</h3>
+            <div class="toolbar">
+              <select id="outboxStatusFilter">
+                <option value="">كل الحالات</option>
+                <option value="0">Pending</option>
+                <option value="1">Processing</option>
+                <option value="2">Processed</option>
+                <option value="3">Failed</option>
+              </select>
+              <button class="btn btn-soft btn-sm" id="reloadOutboxBtn">تحديث</button>
+            </div>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>الحدث</th>
+                <th>الحالة</th>
+                <th>المحاولات</th>
+                <th>CorrelationId</th>
+                <th>آخر خطأ</th>
+                <th>إجراء</th>
+              </tr>
+            </thead>
+            <tbody id="outboxBody"></tbody>
+          </table>
+        </div>
+      </section>
     </main>
   </div>
 <div class="modal-backdrop" id="clinicModal">
@@ -643,8 +695,11 @@
 
   <script>
     const API_BASE = (window.location.protocol === "file:" ? "http://localhost:5190" : window.location.origin) + "/api/v1";
-    let token = localStorage.getItem("mawaidi_admin_token") || "";
+    let token = sessionStorage.getItem("mawaidi_admin_token") || localStorage.getItem("mawaidi_admin_token") || "";
+    let refreshToken = sessionStorage.getItem("mawaidi_admin_refresh") || "";
+    localStorage.removeItem("mawaidi_admin_token");
     let locationsCache = [];
+    let adminRefreshInFlight = null;
 
     function authHeaders() {
       return {
@@ -653,22 +708,73 @@
       };
     }
 
-    async function apiFetch(path, opts = {}) {
+    async function tryRefreshAdminToken() {
+      if (adminRefreshInFlight) return adminRefreshInFlight;
+      if (!refreshToken) return false;
+
+      adminRefreshInFlight = (async () => {
+        try {
+          const res = await fetch(`${API_BASE}/auth/refresh`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ refreshToken })
+          });
+          if (!res.ok) return false;
+          const data = await res.json().catch(() => ({}));
+          token = data.token || data.Token || "";
+          refreshToken = data.refreshToken || data.RefreshToken || "";
+          if (token) sessionStorage.setItem("mawaidi_admin_token", token);
+          if (refreshToken) sessionStorage.setItem("mawaidi_admin_refresh", refreshToken);
+          return !!token;
+        } catch {
+          return false;
+        } finally {
+          adminRefreshInFlight = null;
+        }
+      })();
+
+      return adminRefreshInFlight;
+    }
+
+    async function apiFetch(path, opts = {}, retryOn401 = true) {
       const res = await fetch(`${API_BASE}${path}`, {
         ...opts,
         headers: { ...authHeaders(), ...(opts.headers || {}) }
       });
-      if (res.status === 401 || res.status === 403) {
-        logout();
-        throw new Error("انتهت صلاحية الجلسة");
+      const isRefresh = path.includes("/auth/refresh");
+      if (res.status === 401 && retryOn401 && !isRefresh && await tryRefreshAdminToken()) {
+        return apiFetch(path, opts, false);
+      }
+      if (res.status === 401) {
+        logout(true);
+        throw new Error("انتهت صلاحية الجلسة، يرجى تسجيل الدخول مجدداً");
+      }
+      if (res.status === 403) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.message || "ليس لديك صلاحية للوصول إلى هذا الإجراء");
+      }
+      if (res.status === 429) {
+        throw new Error("تم تجاوز الحد المسموح من الطلبات، يرجى الانتظار قليلاً");
       }
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.message || "حدث خطأ في الطلب");
       return data;
     }
-function logout() {
+async function logout(sessionExpired = false) {
+      const activeTok = token;
+      const activeRef = refreshToken;
       token = "";
+      refreshToken = "";
+      sessionStorage.removeItem("mawaidi_admin_token");
+      sessionStorage.removeItem("mawaidi_admin_refresh");
       localStorage.removeItem("mawaidi_admin_token");
+      if (!sessionExpired && activeTok) {
+        fetch(`${API_BASE}/auth/logout`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Authorization": `Bearer ${activeTok}` },
+          body: JSON.stringify({ refreshToken: activeRef || null })
+        }).catch(() => {});
+      }
       document.getElementById("appShell").style.display = "none";
       document.getElementById("loginView").style.display = "flex";
     }
@@ -676,7 +782,10 @@ function logout() {
     document.getElementById("loginForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const errEl = document.getElementById("loginError");
+      const submitBtn = e.target.querySelector('button[type="submit"]');
+      if (submitBtn && submitBtn.disabled) return;
       errEl.style.display = "none";
+      if (submitBtn) submitBtn.disabled = true;
       try {
         const res = await fetch(`${API_BASE}/auth/admin-login`, {
           method: "POST",
@@ -686,18 +795,22 @@ function logout() {
             password: document.getElementById("passwordInput").value
           })
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.message || "فشل تسجيل الدخول");
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.message || (res.status === 429 ? "تم تجاوز حد المحاولات المسموح، يرجى الانتظار" : "فشل تسجيل الدخول"));
         token = data.token;
-        localStorage.setItem("mawaidi_admin_token", token);
+        refreshToken = data.refreshToken || "";
+        sessionStorage.setItem("mawaidi_admin_token", token);
+        if (refreshToken) sessionStorage.setItem("mawaidi_admin_refresh", refreshToken);
         showApp();
       } catch (err) {
         errEl.textContent = err.message;
         errEl.style.display = "block";
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
       }
     });
 
-    document.getElementById("logoutBtn").addEventListener("click", logout);
+    document.getElementById("logoutBtn").addEventListener("click", () => logout(false));
 
     document.querySelectorAll(".nav-btn").forEach(btn => {
       btn.addEventListener("click", () => {
@@ -776,6 +889,7 @@ function logout() {
       if (sec === "patients") await loadPatients();
       if (sec === "appointments") await loadAppointments();
       if (sec === "webhooks") await loadWebhooks();
+      if (sec === "outbox") await loadOutboxSection();
     }
 
     async function loadOverview() {
@@ -1004,6 +1118,50 @@ async function retryWebhook(id) {
       await loadWebhooks();
     }
 
+    async function loadOutboxSection() {
+      const status = document.getElementById("outboxStatusFilter")?.value || "";
+      const q = status !== "" ? `?status=${encodeURIComponent(status)}` : "";
+      const [outboxRes, provRes] = await Promise.all([
+        apiFetch(`/admin/outbox${q}`),
+        apiFetch("/admin/notifications/providers")
+      ]);
+      const m = outboxRes.metrics || {};
+      document.getElementById("obPending").textContent = m.pendingCount ?? 0;
+      document.getElementById("obProcessing").textContent = m.processingCount ?? 0;
+      document.getElementById("obProcessed").textContent = m.processedCount ?? 0;
+      document.getElementById("obFailed").textContent = m.failedCount ?? 0;
+
+      document.getElementById("providersStatusBody").innerHTML = (provRes.providers || []).map(p => `
+        <tr>
+          <td><strong>${p.channel}</strong></td>
+          <td>${p.providerName}</td>
+          <td><span class="pill ${p.enabled ? "pill-ok" : "pill-warn"}">${p.enabled ? "مفعل" : "معطل"}</span></td>
+          <td><span class="pill ${p.credentialsConfigured ? "pill-ok" : "pill-bad"}">${p.credentialsConfigured ? "مكتملة" : "غير مهيأة"}</span></td>
+          <td style="font-size:12px;font-family:monospace;">${(p.requiredConfigurationKeys || []).join(", ")}</td>
+        </tr>
+      `).join("");
+
+      document.getElementById("outboxBody").innerHTML = (outboxRes.items || []).map(item => `
+        <tr>
+          <td>${item.id}</td>
+          <td><strong>${item.eventType}</strong></td>
+          <td><span class="pill ${item.status === "Processed" ? "pill-ok" : (item.status === "Failed" ? "pill-bad" : "pill-warn")}">${item.status}</span></td>
+          <td>${item.retryCount}</td>
+          <td style="font-family:monospace;">${item.correlationId || "-"}</td>
+          <td style="max-width:240px;font-size:12px;">${item.lastError || "-"}</td>
+          <td>${item.status === "Failed" ? `<button class="btn btn-soft btn-sm" onclick="retryOutboxItem(${item.id})">Retry</button>` : "-"}</td>
+        </tr>
+      `).join("") || `<tr><td colspan="7" style="text-align:center;color:var(--text-muted);">لا توجد رسائل Outbox مطابقة</td></tr>`;
+    }
+
+    async function retryOutboxItem(id) {
+      await apiFetch(`/admin/outbox/${id}/retry`, { method: "POST" });
+      await loadOutboxSection();
+    }
+
+    document.getElementById("reloadOutboxBtn")?.addEventListener("click", loadOutboxSection);
+    document.getElementById("outboxStatusFilter")?.addEventListener("change", loadOutboxSection);
+
     document.getElementById("searchPatientsBtn").addEventListener("click", loadPatients);
     document.getElementById("filterApptsBtn").addEventListener("click", loadAppointments);
     document.getElementById("reloadWebhooksBtn").addEventListener("click", loadWebhooks);
@@ -1016,11 +1174,6 @@ async function retryWebhook(id) {
       showApp().catch(logout);
     }
   
-    function getAdminKey() {
-      const inp = document.getElementById("adminApiKeyInput");
-      return (inp && inp.value.trim()) ? inp.value.trim() : "mawaidi_admin_secret_2026";
-    }
-
     function setDocMsg(msg, isErr = false) {
       const el = document.getElementById("docActionMsg");
       if (!el) return;
@@ -1028,10 +1181,23 @@ async function retryWebhook(id) {
       el.style.color = isErr ? "#b42318" : "#136f3a";
     }
 
+    function formatJordanIsoDate(dateObj) {
+      try {
+        return new Intl.DateTimeFormat("en-CA", {
+          timeZone: "Asia/Amman",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit"
+        }).format(dateObj);
+      } catch {
+        return dateObj.toISOString().slice(0, 10);
+      }
+    }
+
     async function initDoctorsSection() {
       const offDateEl = document.getElementById("offDate");
       if (offDateEl && !offDateEl.value) {
-        offDateEl.value = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+        offDateEl.value = formatJordanIsoDate(new Date(Date.now() + 86400000));
       }
       const clinics = await apiFetch("/admin/clinics");
       const sel = document.getElementById("docClinicSelect");
@@ -1219,16 +1385,9 @@ async function retryWebhook(id) {
       const leavesWrap = document.getElementById("doctorLeavesWrap");
       if (wrap) wrap.innerHTML = `<div style="font-size:13px;color:var(--text-muted);">جاري تحميل جدول الدوام...</div>`;
       try {
-        const res = await fetch(`${API_BASE}/admin/doctors/${doctorId}/schedule?_t=${Date.now()}`, {
-          headers: { "X-Admin-Key": getAdminKey() },
+        const data = await apiFetch(`/admin/doctors/${doctorId}/schedule?_t=${Date.now()}`, {
           cache: "no-store"
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          if (wrap) wrap.innerHTML = `<div style="font-size:13px;color:var(--danger-fg);">${data.message || "تعذر تحميل جدول الطبيب"}</div>`;
-          if (leavesWrap) leavesWrap.innerHTML = "";
-          return;
-        }
         selectedDoctorScheduleCache = Array.isArray(data.schedules) ? data.schedules : [];
         selectedDoctorTimeOffsCache = Array.isArray(data.timeOffs) ? data.timeOffs : [];
 
@@ -1285,19 +1444,16 @@ async function retryWebhook(id) {
       if (!payload.fullNameAr) return setDocMsg("يرجى إدخال اسم الطبيب", true);
 
       try {
-        const res = await fetch(`${API_BASE}/admin/doctors`, {
+        const data = await apiFetch(`/admin/doctors`, {
           method: "POST",
-          headers: { "Content-Type": "application/json", "X-Admin-Key": getAdminKey() },
           body: JSON.stringify(payload)
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) return setDocMsg(data.message || "فشل إضافة الطبيب", true);
         document.getElementById("docFullNameAr").value = "";
         setDocMsg(`تمت إضافة الطبيب (${data.fullNameAr}) برقم #${data.id}`);
         await loadDoctorsForAdminClinic();
         await selectDoctorForSchedule(data.id);
       } catch (err) {
-        setDocMsg("حدث خطأ أثناء الاتصال بالخادم", true);
+        setDocMsg(err.message || "حدث خطأ أثناء الاتصال بالخادم", true);
       }
     }
 
@@ -1338,24 +1494,18 @@ async function retryWebhook(id) {
       setInlineMsg("schedSaveMsg", "جاري الحفظ...", false);
 
       try {
-        const res = await fetch(`${API_BASE}/admin/doctors/${doctorId}/schedule`, {
+        await apiFetch(`/admin/doctors/${doctorId}/schedule`, {
           method: "PUT",
-          headers: { "Content-Type": "application/json", "X-Admin-Key": getAdminKey() },
           body: JSON.stringify(payload)
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          const errMsg = data.message || "فشل حفظ جدول الدوام";
-          setInlineMsg("schedSaveMsg", errMsg, true);
-          return setDocMsg(errMsg, true);
-        }
         const okMsg = `تم حفظ دوام ${AR_DAY_NAMES[dayOfWeek]} للطبيب #${doctorId} بنجاح`;
         setInlineMsg("schedSaveMsg", okMsg, false);
         setDocMsg(okMsg, false);
         await loadDoctorScheduleDetails(doctorId);
       } catch (err) {
-        setInlineMsg("schedSaveMsg", "تعذر الاتصال بالخادم أثناء حفظ الجدول", true);
-        setDocMsg("تعذر الاتصال بالخادم أثناء حفظ الجدول", true);
+        const errMsg = err.message || "تعذر الاتصال بالخادم أثناء حفظ الجدول";
+        setInlineMsg("schedSaveMsg", errMsg, true);
+        setDocMsg(errMsg, true);
       } finally {
         if (btn) btn.disabled = false;
       }
@@ -1379,24 +1529,19 @@ async function retryWebhook(id) {
       const btn = document.getElementById("addTimeOffBtn");
       if (btn) btn.disabled = true;
       try {
-        const res = await fetch(`${API_BASE}/admin/doctors/${doctorId}/time-off`, {
+        await apiFetch(`/admin/doctors/${doctorId}/time-off`, {
           method: "POST",
-          headers: { "Content-Type": "application/json", "X-Admin-Key": getAdminKey() },
           body: JSON.stringify(payload)
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          const errMsg = data.message || "فشل إضافة الإجازة";
-          setInlineMsg("offSaveMsg", errMsg, true);
-          return setDocMsg(errMsg, true);
-        }
         document.getElementById("offReason").value = "";
         const okMsg = `تم تسجيل الإجازة للطبيب #${doctorId} بتاريخ ${date}`;
         setInlineMsg("offSaveMsg", okMsg, false);
         setDocMsg(okMsg, false);
         await loadDoctorScheduleDetails(doctorId);
       } catch (err) {
-        setInlineMsg("offSaveMsg", "تعذر الاتصال بالخادم", true);
+        const errMsg = err.message || "تعذر الاتصال بالخادم";
+        setInlineMsg("offSaveMsg", errMsg, true);
+        setDocMsg(errMsg, true);
       } finally {
         if (btn) btn.disabled = false;
       }
@@ -1404,18 +1549,13 @@ async function retryWebhook(id) {
 
     async function deleteDoctorTimeOffAdmin(doctorId, timeOffId) {
       try {
-        const res = await fetch(`${API_BASE}/admin/doctors/${doctorId}/time-off/${timeOffId}`, {
-          method: "DELETE",
-          headers: { "X-Admin-Key": getAdminKey() }
+        await apiFetch(`/admin/doctors/${doctorId}/time-off/${timeOffId}`, {
+          method: "DELETE"
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          return setInlineMsg("offSaveMsg", data.message || "فشل حذف الإجازة", true);
-        }
         setInlineMsg("offSaveMsg", "تم حذف الإجازة بنجاح", false);
         await loadDoctorScheduleDetails(doctorId);
       } catch (err) {
-        setInlineMsg("offSaveMsg", "تعذر الاتصال بالخادم", true);
+        setInlineMsg("offSaveMsg", err.message || "تعذر الاتصال بالخادم", true);
       }
     }</script>
 </body>

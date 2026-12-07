@@ -36,7 +36,10 @@ public record PatientProfileDto(
 
 public record PatientAuthResponse(
     string Token,
-    PatientProfileDto Profile
+    PatientProfileDto Profile,
+    string? RefreshToken = null,
+    DateTime? ExpiresAtUtc = null,
+    Guid? SessionId = null
 );
 
 public record DoctorScheduleDto(

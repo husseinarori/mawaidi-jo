@@ -389,7 +389,6 @@ class _ExploreScreenState extends State<ExploreScreen> {
       body: Column(
         children: [
           Container(
-            color: MwdColors.surface,
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
             decoration: const BoxDecoration(
               color: MwdColors.surface,

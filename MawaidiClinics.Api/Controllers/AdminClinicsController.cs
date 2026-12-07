@@ -1,33 +1,28 @@
 ﻿using System.ComponentModel.DataAnnotations;
 using MawaidiClinics.Api.Data;
 using MawaidiClinics.Api.Models;
+using MawaidiClinics.Api.Security;
+using MawaidiClinics.Api.Services;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 namespace MawaidiClinics.Api.Controllers;
 
 [ApiController]
 [Route("api/v1/admin")]
+[Authorize(Policy = MawaidiPolicies.SuperAdminOnly)]
+[EnableRateLimiting(MawaidiRateLimitPolicies.AdminApi)]
 public class AdminClinicsController : ControllerBase
 {
     private readonly AppDbContext _db;
-    private readonly IConfiguration _config;
+    private readonly IAuditLogService _audit;
 
-    public AdminClinicsController(AppDbContext db, IConfiguration config)
+    public AdminClinicsController(AppDbContext db, IAuditLogService audit)
     {
         _db = db;
-        _config = config;
-    }
-
-    private bool IsAuthorized()
-    {
-        var expectedKey = _config["AdminApiKey"];
-        if (string.IsNullOrWhiteSpace(expectedKey))
-            return false;
-
-        var providedKey = Request.Headers["X-Admin-Key"].ToString();
-        return !string.IsNullOrWhiteSpace(providedKey) &&
-               string.Equals(providedKey, expectedKey, StringComparison.Ordinal);
+        _audit = audit;
     }
 
     public record CreateDoctorRequest(
@@ -59,8 +54,13 @@ public class AdminClinicsController : ControllerBase
     [HttpPost("doctors")]
     public async Task<IActionResult> CreateDoctor([FromBody] CreateDoctorRequest req, CancellationToken ct)
     {
-        if (!IsAuthorized())
-            return Unauthorized(new { message = "صلاحية الإدارة غير مصرح بها (X-Admin-Key مطلوب)" });
+        var clinicExists = await _db.Clinics.AnyAsync(c => c.Id == req.ClinicId, ct);
+        if (!clinicExists)
+            return NotFound(new { message = "العيادة غير موجودة" });
+
+        var specialtyExists = await _db.Specialties.AnyAsync(s => s.Id == req.SpecialtyId, ct);
+        if (!specialtyExists)
+            return BadRequest(new { message = "التخصص غير موجود" });
 
         var doctor = new Doctor
         {
@@ -68,15 +68,14 @@ public class AdminClinicsController : ControllerBase
             SpecialtyId = req.SpecialtyId,
             FullNameAr = req.FullNameAr.Trim(),
             TitleAr = req.TitleAr?.Trim() ?? "",
-            ConsultationFeeJod = req.ConsultationFeeJod,
-            SlotDurationMinutes = req.SlotDurationMinutes <= 0 ? 30 : req.SlotDurationMinutes,
+            ConsultationFeeJod = Math.Max(0, req.ConsultationFeeJod),
+            SlotDurationMinutes = Math.Clamp(req.SlotDurationMinutes <= 0 ? 30 : req.SlotDurationMinutes, 10, 180),
             ExternalClinicDoctorId = req.ExternalClinicDoctorId?.Trim()
         };
 
         _db.Doctors.Add(doctor);
         await _db.SaveChangesAsync(ct);
 
-        // إنشاء جدول دوام افتراضي تلقائي (الأحد إلى الخميس 09:00 - 17:00) لتجنب ظهور الطبيب بدون مواعيد
         foreach (DayOfWeek day in Enum.GetValues<DayOfWeek>())
         {
             var isWork = day != DayOfWeek.Friday && day != DayOfWeek.Saturday;
@@ -91,15 +90,13 @@ public class AdminClinicsController : ControllerBase
         }
         await _db.SaveChangesAsync(ct);
 
+        await _audit.LogHttpActorAsync("AdminDoctorCreated", "Doctor", doctor.Id.ToString(), "Success", doctor.ClinicId, new { doctor.FullNameAr }, ct);
         return Ok(doctor);
     }
 
     [HttpGet("doctors/{doctorId:int}/schedule")]
     public async Task<IActionResult> GetDoctorSchedule(int doctorId, CancellationToken ct)
     {
-        if (!IsAuthorized())
-            return Unauthorized(new { message = "صلاحية الإدارة غير مصرح بها (X-Admin-Key مطلوب)" });
-
         var doctor = await _db.Doctors
             .AsNoTracking()
             .Include(d => d.Schedules)
@@ -142,11 +139,8 @@ public class AdminClinicsController : ControllerBase
     [HttpPut("doctors/{doctorId:int}/schedule")]
     public async Task<IActionResult> UpsertSchedule(int doctorId, [FromBody] SetDoctorScheduleRequest req, CancellationToken ct)
     {
-        if (!IsAuthorized())
-            return Unauthorized(new { message = "صلاحية الإدارة غير مصرح بها (X-Admin-Key مطلوب)" });
-
-        var docExists = await _db.Doctors.AnyAsync(d => d.Id == doctorId, ct);
-        if (!docExists)
+        var doctor = await _db.Doctors.FirstOrDefaultAsync(d => d.Id == doctorId, ct);
+        if (doctor == null)
             return NotFound(new { message = "الطبيب غير موجود" });
 
         if (!Enum.IsDefined(typeof(DayOfWeek), req.DayOfWeek))
@@ -174,6 +168,8 @@ public class AdminClinicsController : ControllerBase
         existing.IsWorkingDay = req.IsWorkingDay;
 
         await _db.SaveChangesAsync(ct);
+        await _audit.LogHttpActorAsync("AdminScheduleUpdated", "DoctorSchedule", doctorId.ToString(), "Success", doctor.ClinicId, new { dayOfWeek = req.DayOfWeek }, ct);
+
         return Ok(new
         {
             message = "تم حفظ جدول الدوام بنجاح",
@@ -192,11 +188,8 @@ public class AdminClinicsController : ControllerBase
     [HttpPost("doctors/{doctorId:int}/time-off")]
     public async Task<IActionResult> AddTimeOff(int doctorId, [FromBody] AddDoctorTimeOffRequest req, CancellationToken ct)
     {
-        if (!IsAuthorized())
-            return Unauthorized(new { message = "صلاحية الإدارة غير مصرح بها (X-Admin-Key مطلوب)" });
-
-        var docExists = await _db.Doctors.AnyAsync(d => d.Id == doctorId && d.IsActive, ct);
-        if (!docExists) return NotFound(new { message = "الطبيب غير موجود" });
+        var doctor = await _db.Doctors.FirstOrDefaultAsync(d => d.Id == doctorId && d.IsActive, ct);
+        if (doctor == null) return NotFound(new { message = "الطبيب غير موجود" });
 
         if (req.StartTime.HasValue && req.EndTime.HasValue && req.StartTime.Value >= req.EndTime.Value)
             return BadRequest(new { message = "وقت بداية الإجازة يجب أن يكون قبل نهايتها" });
@@ -212,6 +205,8 @@ public class AdminClinicsController : ControllerBase
 
         _db.DoctorTimeOffs.Add(timeOff);
         await _db.SaveChangesAsync(ct);
+        await _audit.LogHttpActorAsync("AdminTimeOffAdded", "DoctorTimeOff", timeOff.Id.ToString(), "Success", doctor.ClinicId, new { doctorId, date = req.Date }, ct);
+
         return Ok(new
         {
             message = "تم تسجيل الإجازة بنجاح",
@@ -229,16 +224,17 @@ public class AdminClinicsController : ControllerBase
     [HttpDelete("doctors/{doctorId:int}/time-off/{timeOffId:int}")]
     public async Task<IActionResult> DeleteTimeOff(int doctorId, int timeOffId, CancellationToken ct)
     {
-        if (!IsAuthorized())
-            return Unauthorized(new { message = "صلاحية الإدارة غير مصرح بها (X-Admin-Key مطلوب)" });
-
         var timeOff = await _db.DoctorTimeOffs
+            .Include(t => t.Doctor)
             .FirstOrDefaultAsync(t => t.Id == timeOffId && t.DoctorId == doctorId, ct);
         if (timeOff == null)
             return NotFound(new { message = "سجل الإجازة غير موجود" });
 
+        var clinicId = timeOff.Doctor?.ClinicId;
         _db.DoctorTimeOffs.Remove(timeOff);
         await _db.SaveChangesAsync(ct);
+        await _audit.LogHttpActorAsync("AdminTimeOffDeleted", "DoctorTimeOff", timeOffId.ToString(), "Success", clinicId, new { doctorId }, ct);
+
         return Ok(new { message = "تم حذف الإجازة بنجاح", timeOffId });
     }
 }

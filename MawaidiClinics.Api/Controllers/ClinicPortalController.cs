@@ -2,58 +2,77 @@
 using MawaidiClinics.Api.Data;
 using MawaidiClinics.Api.DTOs;
 using MawaidiClinics.Api.Models;
+using MawaidiClinics.Api.Security;
 using MawaidiClinics.Api.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 namespace MawaidiClinics.Api.Controllers;
 
 [ApiController]
 [Route("api/v1/portal")]
-[Authorize(Roles = "ClinicOwner,Receptionist,ClinicAdmin")]
+[Authorize(Policy = MawaidiPolicies.ClinicPortalAccess)]
 public class ClinicPortalController : ControllerBase
 {
     private readonly AppDbContext _db;
-    private readonly ISlotEngineService _slotEngine;
-    private readonly IWebhookQueue _webhookQueue;
-    private readonly IBookingLifecycleService _lifecycle;
-    private readonly IPatientNotificationService _notifications;
-    private readonly IConfiguration _config;
+    private readonly IBookingTransactionService _bookingTx;
+    private readonly IJordanTimeProvider _timeProvider;
+    private readonly IPasswordSecurityService _passwords;
+    private readonly ITokenAndSessionService _tokens;
+    private readonly IAuditLogService _audit;
     private readonly IWebHostEnvironment _env;
 
     public ClinicPortalController(
         AppDbContext db,
-        ISlotEngineService slotEngine,
-        IWebhookQueue webhookQueue,
-        IBookingLifecycleService lifecycle,
-        IPatientNotificationService notifications,
-        IConfiguration config,
+        IBookingTransactionService bookingTx,
+        IJordanTimeProvider timeProvider,
+        IPasswordSecurityService passwords,
+        ITokenAndSessionService tokens,
+        IAuditLogService audit,
         IWebHostEnvironment env)
     {
         _db = db;
-        _slotEngine = slotEngine;
-        _webhookQueue = webhookQueue;
-        _lifecycle = lifecycle;
-        _notifications = notifications;
-        _config = config;
+        _bookingTx = bookingTx;
+        _timeProvider = timeProvider;
+        _passwords = passwords;
+        _tokens = tokens;
+        _audit = audit;
         _env = env;
     }
 
     [AllowAnonymous]
+    [EnableRateLimiting(MawaidiRateLimitPolicies.AuthLogin)]
     [HttpPost("login")]
     public async Task<IActionResult> Login([FromBody] PortalLoginRequest req, CancellationToken ct)
     {
+        var ip = HttpContext.Connection.RemoteIpAddress?.ToString();
         var identifier = !string.IsNullOrWhiteSpace(req.UsernameOrEmail) ? req.UsernameOrEmail : req.ClinicCode;
-        var (user, clinic, error) = await ClinicAuthController.AuthenticateClinicUserAsync(_db, identifier, req.Password, ct);
+        var (user, clinic, statusCode, error) = await ClinicAuthController.AuthenticateClinicUserAsync(
+            _db, _passwords, _audit, _timeProvider, identifier, req.Password, ip, ct);
         if (user == null || clinic == null)
-            return Unauthorized(new { message = error ?? "بيانات الدخول غير صحيحة" });
+            return StatusCode(statusCode, new { message = error ?? "بيانات الدخول غير صحيحة" });
 
-        var tokenString = ClinicAuthController.GeneratePortalJwt(_config, user, clinic);
+        var issued = await _tokens.CreateClinicSessionAsync(user, clinic, Request.Headers.UserAgent.ToString(), ip, ct);
+        await _audit.LogAsync(
+            SecurityActorTypes.ClinicUser,
+            user.Id.ToString(),
+            clinic.Id,
+            "ClinicLoginSuccess",
+            "AuthSession",
+            issued.SessionId.ToString(),
+            "Success",
+            new { role = user.Role, ipAddress = ip },
+            ct);
 
         return Ok(new
         {
-            token = tokenString,
+            token = issued.AccessToken,
+            refreshToken = issued.RefreshToken,
+            sessionId = issued.SessionId,
+            expiresAtUtc = issued.AccessExpiresAtUtc,
+            refreshExpiresAtUtc = issued.RefreshExpiresAtUtc,
             clinicId = clinic.Id,
             clinicCode = clinic.ClinicCode,
             nameAr = clinic.NameAr,
@@ -118,52 +137,7 @@ public class ClinicPortalController : ControllerBase
         return (doctor, null);
     }
 
-    private static DateOnly GetJordanToday()
-    {
-        foreach (var id in new[] { "Jordan Standard Time", "Asia/Amman" })
-        {
-            try
-            {
-                var tz = TimeZoneInfo.FindSystemTimeZoneById(id);
-                return DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz));
-            }
-            catch { }
-        }
-        return DateOnly.FromDateTime(DateTime.UtcNow.AddHours(3));
-    }
-
-    private async Task<bool> ExceedsHourlyCapacityAsync(
-        Clinic? clinic,
-        int clinicId,
-        DateOnly date,
-        TimeSpan startTime,
-        int? excludeAppointmentId,
-        CancellationToken ct)
-    {
-        if (clinic == null || clinic.MaxPatientsPerHour <= 0)
-            return false;
-
-        var hourStart = new TimeSpan(startTime.Hours, 0, 0);
-        var hourEnd = hourStart.Add(TimeSpan.FromHours(1));
-        var query = _db.Appointments
-            .Where(a => a.ClinicId == clinicId && a.AppointmentDate == date);
-
-        if (excludeAppointmentId.HasValue)
-            query = query.Where(a => a.Id != excludeAppointmentId.Value);
-
-        var sameDayAppts = await query
-            .Select(a => new { a.StartTime, a.Status })
-            .ToListAsync(ct);
-
-        var countInHour = sameDayAppts.Count(a =>
-            a.StartTime >= hourStart &&
-            a.StartTime < hourEnd &&
-            a.Status != AppointmentStatus.CancelledByPatient &&
-            a.Status != AppointmentStatus.CancelledByClinic &&
-            a.Status != AppointmentStatus.RejectedByClinic);
-
-        return countInHour >= clinic.MaxPatientsPerHour;
-    }
+    private DateOnly GetJordanToday() => _timeProvider.JordanToday;
 
     private static string ResolveIntegrationStatus(Appointment appt, string? webhookUrl)
     {
@@ -326,7 +300,8 @@ public class ClinicPortalController : ControllerBase
                 h.ChangedBy,
                 h.ChangedAt,
                 h.Reason,
-                h.Notes
+                h.Notes,
+                h.Source
             })
             .ToListAsync(ct);
 
@@ -438,7 +413,7 @@ public class ClinicPortalController : ControllerBase
         });
     }
 
-    [Authorize(Roles = "ClinicOwner,ClinicAdmin")]
+    [Authorize(Policy = MawaidiPolicies.ClinicOwnerOnly)]
     [HttpGet("specialties")]
     public async Task<IActionResult> GetSpecialtiesLookup(CancellationToken ct)
     {
@@ -470,7 +445,7 @@ public class ClinicPortalController : ControllerBase
         return Ok(docs.Select(d => MapPortalDoctorDto(d, jordanToday)));
     }
 
-    [Authorize(Roles = "ClinicOwner,ClinicAdmin")]
+    [Authorize(Policy = MawaidiPolicies.ClinicOwnerOnly)]
     [HttpPost("doctors/upload-photo")]
     [RequestSizeLimit(6 * 1024 * 1024)]
     public async Task<IActionResult> UploadDoctorPhoto(IFormFile? file, CancellationToken ct)
@@ -495,6 +470,14 @@ public class ClinicPortalController : ControllerBase
             else return BadRequest(new { message = "يُسمح فقط برفع الصور (JPG, PNG, WEBP, GIF)" });
         }
 
+        await using (var peek = file.OpenReadStream())
+        {
+            var header = new byte[12];
+            var read = await peek.ReadAsync(header, 0, header.Length, ct);
+            if (!IsValidImageHeader(header, read, ext))
+                return BadRequest(new { message = "محتوى الملف لا يطابق صيغة صورة صالحة" });
+        }
+
         var webRoot = string.IsNullOrWhiteSpace(_env.WebRootPath)
             ? Path.Combine(_env.ContentRootPath, "wwwroot")
             : _env.WebRootPath;
@@ -516,7 +499,7 @@ public class ClinicPortalController : ControllerBase
         });
     }
 
-    [Authorize(Roles = "ClinicOwner,ClinicAdmin")]
+    [Authorize(Policy = MawaidiPolicies.ClinicOwnerOnly)]
     [HttpPost("doctors")]
     public async Task<IActionResult> CreateDoctor([FromBody] PortalUpsertDoctorRequest req, CancellationToken ct)
     {
@@ -566,6 +549,8 @@ public class ClinicPortalController : ControllerBase
             .Include(d => d.TimeOffs)
             .FirstAsync(d => d.Id == doctor.Id, ct);
 
+        await _audit.LogHttpActorAsync("DoctorCreated", "Doctor", doctor.Id.ToString(), "Success", clinicId, new { doctor.FullNameAr }, ct);
+
         return CreatedAtAction(nameof(GetPortalDoctors), new
         {
             message = "تمت إضافة الطبيب بنجاح",
@@ -573,7 +558,7 @@ public class ClinicPortalController : ControllerBase
         });
     }
 
-    [Authorize(Roles = "ClinicOwner,ClinicAdmin")]
+    [Authorize(Policy = MawaidiPolicies.ClinicOwnerOnly)]
     [HttpPut("doctors/{doctorId:int}")]
     public async Task<IActionResult> UpdateDoctor(int doctorId, [FromBody] PortalUpsertDoctorRequest req, CancellationToken ct)
     {
@@ -608,7 +593,7 @@ public class ClinicPortalController : ControllerBase
         });
     }
 
-    [Authorize(Roles = "ClinicOwner,ClinicAdmin")]
+    [Authorize(Policy = MawaidiPolicies.ClinicOwnerOnly)]
     [HttpPatch("doctors/{doctorId:int}/status")]
     public async Task<IActionResult> ToggleDoctorStatus(int doctorId, [FromBody] PortalDoctorStatusRequest? req, CancellationToken ct)
     {
@@ -629,7 +614,7 @@ public class ClinicPortalController : ControllerBase
         });
     }
 
-    [Authorize(Roles = "ClinicOwner,ClinicAdmin")]
+    [Authorize(Policy = MawaidiPolicies.ClinicOwnerOnly)]
     [HttpPut("doctors/{doctorId:int}/schedules")]
     public async Task<IActionResult> UpdateDoctorSchedules(
         int doctorId,
@@ -654,26 +639,30 @@ public class ClinicPortalController : ControllerBase
                 return BadRequest(new { message = "وقت بداية الاستراحة يجب أن يكون قبل نهايتها" });
         }
 
-        await using var tx = await _db.Database.BeginTransactionAsync(ct);
-        foreach (var item in req.Schedules)
+        var strategy = _db.Database.CreateExecutionStrategy();
+        await strategy.ExecuteAsync(async () =>
         {
-            var dow = (DayOfWeek)item.DayOfWeek;
-            var existing = doctor.Schedules.FirstOrDefault(s => s.DayOfWeek == dow);
-            if (existing == null)
+            await using var tx = await _db.Database.BeginTransactionAsync(ct);
+            foreach (var item in req.Schedules)
             {
-                existing = new DoctorSchedule { DoctorId = doctor.Id, DayOfWeek = dow };
-                _db.DoctorSchedules.Add(existing);
+                var dow = (DayOfWeek)item.DayOfWeek;
+                var existing = doctor.Schedules.FirstOrDefault(s => s.DayOfWeek == dow);
+                if (existing == null)
+                {
+                    existing = new DoctorSchedule { DoctorId = doctor.Id, DayOfWeek = dow };
+                    _db.DoctorSchedules.Add(existing);
+                }
+
+                existing.StartTime = item.StartTime;
+                existing.EndTime = item.EndTime;
+                existing.BreakStart = item.BreakStart;
+                existing.BreakEnd = item.BreakEnd;
+                existing.IsWorkingDay = item.IsWorkingDay;
             }
 
-            existing.StartTime = item.StartTime;
-            existing.EndTime = item.EndTime;
-            existing.BreakStart = item.BreakStart;
-            existing.BreakEnd = item.BreakEnd;
-            existing.IsWorkingDay = item.IsWorkingDay;
-        }
-
-        await _db.SaveChangesAsync(ct);
-        await tx.CommitAsync(ct);
+            await _db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+        });
 
         var updated = await _db.Doctors
             .AsNoTracking()
@@ -689,7 +678,7 @@ public class ClinicPortalController : ControllerBase
         });
     }
 
-    [Authorize(Roles = "ClinicOwner,ClinicAdmin")]
+    [Authorize(Policy = MawaidiPolicies.ClinicOwnerOnly)]
     [HttpPost("doctors/{doctorId:int}/leaves")]
     public async Task<IActionResult> AddDoctorLeave(
         int doctorId,
@@ -731,7 +720,7 @@ public class ClinicPortalController : ControllerBase
         });
     }
 
-    [Authorize(Roles = "ClinicOwner,ClinicAdmin")]
+    [Authorize(Policy = MawaidiPolicies.ClinicOwnerOnly)]
     [HttpDelete("doctors/{doctorId:int}/leaves/{leaveId:int}")]
     public async Task<IActionResult> DeleteDoctorLeave(int doctorId, int leaveId, CancellationToken ct)
     {
@@ -752,7 +741,7 @@ public class ClinicPortalController : ControllerBase
         return Ok(new { message = "تم حذف الإجازة بنجاح", leaveId });
     }
 
-    [Authorize(Roles = "ClinicOwner,ClinicAdmin")]
+    [Authorize(Policy = MawaidiPolicies.ClinicOwnerOnly)]
     [HttpGet("staff")]
     public async Task<IActionResult> GetStaff(CancellationToken ct)
     {
@@ -779,7 +768,7 @@ public class ClinicPortalController : ControllerBase
         return Ok(users);
     }
 
-    [Authorize(Roles = "ClinicOwner,ClinicAdmin")]
+    [Authorize(Policy = MawaidiPolicies.ClinicOwnerOnly)]
     [HttpPost("staff")]
     public async Task<IActionResult> CreateStaff([FromBody] PortalCreateStaffRequest req, CancellationToken ct)
     {
@@ -788,25 +777,35 @@ public class ClinicPortalController : ControllerBase
 
         var username = req.UsernameOrEmail.Trim();
         var lower = username.ToLowerInvariant();
-        if (await _db.ClinicUsers.AnyAsync(u => u.UsernameOrEmail.ToLower() == lower, ct))
+        if (await _db.ClinicUsers.IgnoreQueryFilters().AnyAsync(u => u.UsernameOrEmail.ToLower() == lower, ct))
             return Conflict(new { message = "اسم المستخدم أو البريد مستخدم مسبقاً" });
 
         var requestedRole = (req.Role ?? "Receptionist").Trim();
-        var role = requestedRole == "ClinicOwner" ? "ClinicOwner" : "Receptionist";
+        if (requestedRole is not ("Receptionist" or "ClinicOwner"))
+        {
+            await _audit.LogHttpActorAsync("PrivilegeEscalationBlocked", "ClinicUser", username, "Denied", clinicId, new { requestedRole }, ct);
+            return BadRequest(new { message = "الدور الوظيفي غير مصرح به" });
+        }
+
+        var strength = _passwords.ValidatePasswordStrength(req.Password);
+        if (!strength.IsValid)
+            return BadRequest(new { message = strength.ErrorMessageAr });
 
         var staff = new ClinicUser
         {
             ClinicId = clinicId.Value,
             FullName = req.FullName.Trim(),
             UsernameOrEmail = username,
-            PasswordHash = BCrypt.Net.BCrypt.HashPassword(req.Password),
-            Role = role,
+            PasswordHash = _passwords.HashPassword(req.Password),
+            Role = requestedRole,
             IsActive = true,
-            CreatedAt = DateTime.UtcNow
+            CreatedAt = _timeProvider.UtcNow
         };
 
         _db.ClinicUsers.Add(staff);
         await _db.SaveChangesAsync(ct);
+
+        await _audit.LogHttpActorAsync("StaffCreated", "ClinicUser", staff.Id.ToString(), "Success", clinicId, new { staff.Role, staff.UsernameOrEmail }, ct);
 
         return Ok(new
         {
@@ -824,7 +823,7 @@ public class ClinicPortalController : ControllerBase
         });
     }
 
-    [Authorize(Roles = "ClinicOwner,ClinicAdmin")]
+    [Authorize(Policy = MawaidiPolicies.ClinicOwnerOnly)]
     [HttpPatch("staff/{userId:int}/status")]
     public async Task<IActionResult> ToggleStaffStatus(
         int userId,
@@ -834,12 +833,15 @@ public class ClinicPortalController : ControllerBase
         var clinicId = GetClinicId();
         if (clinicId == null) return Unauthorized();
 
-        var user = await _db.ClinicUsers.FirstOrDefaultAsync(u => u.Id == userId, ct);
+        var user = await _db.ClinicUsers.IgnoreQueryFilters().FirstOrDefaultAsync(u => u.Id == userId, ct);
         if (user == null)
             return NotFound(new { message = "حساب الموظف غير موجود" });
 
         if (user.ClinicId != clinicId.Value)
+        {
+            await _audit.LogHttpActorAsync("CrossTenantIdorBlocked", "ClinicUser", userId.ToString(), "Denied", clinicId, ct: ct);
             return Forbid();
+        }
 
         var currentUserId = GetClinicUserId();
         var nextState = req?.IsActive ?? !user.IsActive;
@@ -848,6 +850,13 @@ public class ClinicPortalController : ControllerBase
 
         user.IsActive = nextState;
         await _db.SaveChangesAsync(ct);
+
+        if (!user.IsActive)
+        {
+            await _tokens.RevokeAllSessionsForActorAsync(SecurityActorTypes.ClinicUser, user.Id, "StaffDisabled", ct: ct);
+        }
+
+        await _audit.LogHttpActorAsync("StaffStatusChanged", "ClinicUser", user.Id.ToString(), "Success", clinicId, new { user.IsActive }, ct);
 
         return Ok(new
         {
@@ -860,10 +869,14 @@ public class ClinicPortalController : ControllerBase
     [HttpGet("blocked-patients")]
     public async Task<IActionResult> GetBlockedPatients(CancellationToken ct)
     {
+        var clinicId = GetClinicId();
+        if (clinicId == null) return Unauthorized();
+
         var list = await _db.BlockedPatients
             .AsNoTracking()
+            .Where(b => b.ClinicId == clinicId.Value)
             .OrderByDescending(b => b.BlockedAtUtc)
-            .Select(b => new { b.Id, b.PatientPhone, b.ReasonAr, b.BlockedAtUtc })
+            .Select(b => new { b.Id, b.ClinicId, b.PatientPhone, b.ReasonAr, b.BlockedAtUtc })
             .ToListAsync(ct);
         return Ok(list);
     }
@@ -871,20 +884,26 @@ public class ClinicPortalController : ControllerBase
     [HttpPost("blocked-patients")]
     public async Task<IActionResult> BlockPatient([FromBody] BlockPatientRequest req, CancellationToken ct)
     {
+        var clinicId = GetClinicId();
+        if (clinicId == null) return Unauthorized();
+
         var phone = (req.PatientPhone ?? "").Trim();
         if (string.IsNullOrWhiteSpace(phone))
             return BadRequest(new { message = "رقم الهاتف مطلوب" });
 
-        var existing = await _db.BlockedPatients.FirstOrDefaultAsync(b => b.PatientPhone == phone, ct);
+        var existing = await _db.BlockedPatients
+            .FirstOrDefaultAsync(b => b.ClinicId == clinicId.Value && b.PatientPhone == phone, ct);
         if (existing == null)
         {
             _db.BlockedPatients.Add(new BlockedPatient
             {
+                ClinicId = clinicId.Value,
                 PatientPhone = phone,
                 ReasonAr = string.IsNullOrWhiteSpace(req.ReasonAr) ? "حظر من بوابة العيادة" : req.ReasonAr.Trim(),
-                BlockedAtUtc = DateTime.UtcNow
+                BlockedAtUtc = _timeProvider.UtcNow
             });
             await _db.SaveChangesAsync(ct);
+            await _audit.LogHttpActorAsync("ClinicBlockedPatient", "BlockedPatient", phone, "Success", clinicId, ct: ct);
         }
 
         return Ok(new { message = "تم حظر رقم الهاتف بنجاح", phone });
@@ -893,13 +912,18 @@ public class ClinicPortalController : ControllerBase
     [HttpDelete("blocked-patients/{phone}")]
     public async Task<IActionResult> UnblockPatient(string phone, CancellationToken ct)
     {
+        var clinicId = GetClinicId();
+        if (clinicId == null) return Unauthorized();
+
         var decoded = Uri.UnescapeDataString(phone).Trim();
-        var existing = await _db.BlockedPatients.FirstOrDefaultAsync(b => b.PatientPhone == decoded, ct);
-        if (existing != null)
-        {
-            _db.BlockedPatients.Remove(existing);
-            await _db.SaveChangesAsync(ct);
-        }
+        var existing = await _db.BlockedPatients
+            .FirstOrDefaultAsync(b => b.ClinicId == clinicId.Value && b.PatientPhone == decoded, ct);
+        if (existing == null)
+            return NotFound(new { message = "الرقم غير موجود في قائمة المحظورين لهذه العيادة" });
+
+        _db.BlockedPatients.Remove(existing);
+        await _db.SaveChangesAsync(ct);
+        await _audit.LogHttpActorAsync("ClinicUnblockedPatient", "BlockedPatient", decoded, "Success", clinicId, ct: ct);
 
         return Ok(new { message = "تم فك الحظر عن رقم الهاتف", phone = decoded });
     }
@@ -1014,7 +1038,8 @@ public class ClinicPortalController : ControllerBase
                 h.ChangedBy,
                 h.ChangedAt,
                 h.Reason,
-                h.Notes
+                h.Notes,
+                h.Source
             })
             .ToListAsync(ct);
 
@@ -1078,23 +1103,39 @@ public class ClinicPortalController : ControllerBase
         var clinicId = GetClinicId();
         if (clinicId == null) return Unauthorized();
 
-        var appt = await _db.Appointments
-            .FirstOrDefaultAsync(a => a.Id == id && a.ClinicId == clinicId.Value, ct);
-        if (appt == null) return NotFound(new { message = "الموعد غير موجود" });
+        var note = "تم تأكيد الموعد من قبل العيادة";
+        var res = await _bookingTx.TransitionStatusAsync(
+            appointmentId: id,
+            bookingReference: null,
+            scopedClinicId: clinicId.Value,
+            targetStatus: AppointmentStatus.Confirmed,
+            actorRole: StatusActorRole.ClinicAdmin,
+            changedBy: GetActingUserLabel(),
+            source: "ClinicPortal",
+            reason: "ClinicApproved",
+            notes: note,
+            clinicDecisionNote: note,
+            webhookEventType: "appointment.confirmed",
+            patientNotification: (
+                "BookingAccepted",
+                "تم قبول وتأكيد موعدك",
+                "Appointment Confirmed",
+                "وافقت العيادة على موعدك رقم {ref} بتاريخ {date} الساعة {time}",
+                "Clinic approved your booking {ref} for {date} at {time}"),
+            ct: ct);
 
-        if (!_lifecycle.CanTransition(appt.Status, AppointmentStatus.Confirmed, StatusActorRole.ClinicAdmin))
-            return BadRequest(new { message = "لا يمكن تأكيد الموعد في حالته الحالية" });
+        if (!res.Success)
+        {
+            return StatusCode(res.HttpStatusCode, new
+            {
+                error = res.ErrorCode,
+                message = res.HttpStatusCode == StatusCodes.Status404NotFound
+                    ? "الموعد غير موجود"
+                    : "لا يمكن تأكيد الموعد في حالته الحالية"
+            });
+        }
 
-        appt.ClinicDecisionNote = "تم تأكيد الموعد من قبل العيادة";
-        _lifecycle.RecordTransition(appt, AppointmentStatus.Confirmed, StatusActorRole.ClinicAdmin, GetActingUserLabel(), "ClinicApproved", appt.ClinicDecisionNote);
-        _notifications.QueueNotification(
-            appt.PatientPhone, appt.Id, appt.BookingReference, "BookingAccepted",
-            "تم قبول وتأكيد موعدك", "Appointment Confirmed",
-            $"وافقت العيادة على موعدك رقم {appt.BookingReference} بتاريخ {appt.AppointmentDate:yyyy-MM-dd} الساعة {appt.StartTime:hh\\:mm}",
-            $"Clinic approved your booking {appt.BookingReference} for {appt.AppointmentDate:yyyy-MM-dd} at {appt.StartTime:hh\\:mm}");
-        await _db.SaveChangesAsync(ct);
-
-        await _webhookQueue.EnqueueAsync(new WebhookJob(appt.Id, "appointment.confirmed"), ct);
+        var appt = res.Data!;
         return Ok(new { message = "تم قبول وتأكيد الموعد بنجاح", appt.BookingReference, appt.Status });
     }
 
@@ -1104,25 +1145,42 @@ public class ClinicPortalController : ControllerBase
         var clinicId = GetClinicId();
         if (clinicId == null) return Unauthorized();
 
-        var appt = await _db.Appointments
-            .FirstOrDefaultAsync(a => a.Id == id && a.ClinicId == clinicId.Value, ct);
-        if (appt == null) return NotFound(new { message = "الموعد غير موجود" });
-
-        if (!_lifecycle.CanTransition(appt.Status, AppointmentStatus.RejectedByClinic, StatusActorRole.ClinicAdmin))
-            return BadRequest(new { message = "لا يمكن رفض الموعد في حالته الحالية" });
-
-        appt.ClinicDecisionNote = string.IsNullOrWhiteSpace(req.ReasonAr)
+        var note = string.IsNullOrWhiteSpace(req.ReasonAr)
             ? "تم رفض الموعد من قبل العيادة"
             : req.ReasonAr.Trim();
-        _lifecycle.RecordTransition(appt, AppointmentStatus.RejectedByClinic, StatusActorRole.ClinicAdmin, GetActingUserLabel(), "ClinicRejected", appt.ClinicDecisionNote);
-        _notifications.QueueNotification(
-            appt.PatientPhone, appt.Id, appt.BookingReference, "BookingRejected",
-            "تم رفض طلب الموعد", "Booking Request Declined",
-            $"تم رفض الموعد {appt.BookingReference}: {appt.ClinicDecisionNote}",
-            $"Booking {appt.BookingReference} was declined.");
-        await _db.SaveChangesAsync(ct);
 
-        await _webhookQueue.EnqueueAsync(new WebhookJob(appt.Id, "appointment.rejected"), ct);
+        var res = await _bookingTx.TransitionStatusAsync(
+            appointmentId: id,
+            bookingReference: null,
+            scopedClinicId: clinicId.Value,
+            targetStatus: AppointmentStatus.RejectedByClinic,
+            actorRole: StatusActorRole.ClinicAdmin,
+            changedBy: GetActingUserLabel(),
+            source: "ClinicPortal",
+            reason: "ClinicRejected",
+            notes: note,
+            clinicDecisionNote: note,
+            webhookEventType: "appointment.rejected",
+            patientNotification: (
+                "BookingRejected",
+                "تم رفض طلب الموعد",
+                "Booking Request Declined",
+                $"تم رفض الموعد {{ref}}: {note}",
+                "Booking {ref} was declined."),
+            ct: ct);
+
+        if (!res.Success)
+        {
+            return StatusCode(res.HttpStatusCode, new
+            {
+                error = res.ErrorCode,
+                message = res.HttpStatusCode == StatusCodes.Status404NotFound
+                    ? "الموعد غير موجود"
+                    : "لا يمكن رفض الموعد في حالته الحالية"
+            });
+        }
+
+        var appt = res.Data!;
         return Ok(new { message = "تم رفض الموعد", appt.BookingReference, appt.Status, appt.ClinicDecisionNote });
     }
 
@@ -1132,25 +1190,41 @@ public class ClinicPortalController : ControllerBase
         var clinicId = GetClinicId();
         if (clinicId == null) return Unauthorized();
 
-        var appt = await _db.Appointments
-            .FirstOrDefaultAsync(a => a.Id == id && a.ClinicId == clinicId.Value, ct);
-        if (appt == null) return NotFound(new { message = "الموعد غير موجود" });
+        var note = req.NoteAr?.Trim() ?? "اقترحت العيادة موعداً بديلاً";
+        var res = await _bookingTx.TransitionStatusAsync(
+            appointmentId: id,
+            bookingReference: null,
+            scopedClinicId: clinicId.Value,
+            targetStatus: AppointmentStatus.RescheduleProposed,
+            actorRole: StatusActorRole.ClinicAdmin,
+            changedBy: GetActingUserLabel(),
+            source: "ClinicPortal",
+            reason: "ClinicProposedReschedule",
+            notes: note,
+            clinicDecisionNote: note,
+            proposedDate: req.ProposedDate,
+            proposedStartTime: req.ProposedStartTime,
+            webhookEventType: "appointment.reschedule_proposed",
+            patientNotification: (
+                "AlternativeAppointment",
+                "اقترحت العيادة موعداً بديلاً",
+                "Alternative Slot Proposed",
+                $"تقترح العيادة الموعد البديل {req.ProposedDate:yyyy-MM-dd} الساعة {req.ProposedStartTime:hh\\:mm} للحجز {{ref}}",
+                $"Clinic proposed an alternative slot on {req.ProposedDate:yyyy-MM-dd} at {req.ProposedStartTime:hh\\:mm} for {{ref}}"),
+            ct: ct);
 
-        if (!_lifecycle.CanTransition(appt.Status, AppointmentStatus.RescheduleProposed, StatusActorRole.ClinicAdmin))
-            return BadRequest(new { message = "لا يمكن اقتراح موعد بديل لهذا الحجز" });
+        if (!res.Success)
+        {
+            return StatusCode(res.HttpStatusCode, new
+            {
+                error = res.ErrorCode,
+                message = res.HttpStatusCode == StatusCodes.Status404NotFound
+                    ? "الموعد غير موجود"
+                    : (res.ErrorMessageAr ?? "لا يمكن اقتراح موعد بديل لهذا الحجز")
+            });
+        }
 
-        appt.ProposedDate = req.ProposedDate;
-        appt.ProposedStartTime = req.ProposedStartTime;
-        appt.ClinicDecisionNote = req.NoteAr?.Trim() ?? "اقترحت العيادة موعداً بديلاً";
-        _lifecycle.RecordTransition(appt, AppointmentStatus.RescheduleProposed, StatusActorRole.ClinicAdmin, GetActingUserLabel(), "ClinicProposedReschedule", appt.ClinicDecisionNote);
-        _notifications.QueueNotification(
-            appt.PatientPhone, appt.Id, appt.BookingReference, "AlternativeAppointment",
-            "اقترحت العيادة موعداً بديلاً", "Alternative Slot Proposed",
-            $"تقترح العيادة الموعد البديل {req.ProposedDate:yyyy-MM-dd} الساعة {req.ProposedStartTime:hh\\:mm} للحجز {appt.BookingReference}",
-            $"Clinic proposed an alternative slot on {req.ProposedDate:yyyy-MM-dd} at {req.ProposedStartTime:hh\\:mm} for {appt.BookingReference}");
-        await _db.SaveChangesAsync(ct);
-
-        await _webhookQueue.EnqueueAsync(new WebhookJob(appt.Id, "appointment.reschedule_proposed"), ct);
+        var appt = res.Data!;
         return Ok(new
         {
             message = "تم إرسال اقتراح الموعد البديل",
@@ -1160,67 +1234,18 @@ public class ClinicPortalController : ControllerBase
         });
     }
 
+    [EnableRateLimiting(MawaidiRateLimitPolicies.BookingWrite)]
     [HttpPost("appointments/{id:int}/reschedule")]
     public async Task<IActionResult> RescheduleAppointment(int id, [FromBody] PortalRescheduleRequest req, CancellationToken ct)
     {
         var clinicId = GetClinicId();
         if (clinicId == null) return Unauthorized();
 
-        var appt = await _db.Appointments
-            .Include(a => a.Doctor)
-            .FirstOrDefaultAsync(a => a.Id == id && a.ClinicId == clinicId.Value, ct);
-        if (appt == null) return NotFound(new { message = "الموعد غير موجود" });
+        var res = await _bookingTx.RescheduleByClinicAsync(clinicId.Value, id, GetActingUserLabel(), req, ct);
+        if (!res.Success)
+            return StatusCode(res.HttpStatusCode, new { error = res.ErrorCode, message = res.ErrorMessageAr });
 
-        if (!_lifecycle.CanTransition(appt.Status, AppointmentStatus.Confirmed, StatusActorRole.ClinicAdmin))
-            return BadRequest(new { message = "لا يمكن تعديل وقت هذا الموعد في حالته الحالية" });
-
-        var duration = appt.EndTime - appt.StartTime;
-        if (duration <= TimeSpan.Zero)
-            duration = TimeSpan.FromMinutes(Math.Max(10, appt.Doctor?.SlotDurationMinutes ?? 30));
-        var newEnd = req.NewStartTime + duration;
-
-        var clinic = await _db.Clinics.FirstOrDefaultAsync(c => c.Id == clinicId.Value, ct);
-        await using var tx = await _db.Database.BeginTransactionAsync(ct);
-
-        var available = await _slotEngine.IsSlotAvailableAsync(appt.DoctorId, req.NewDate, req.NewStartTime, newEnd, ct, appt.Id);
-        if (!available)
-        {
-            await tx.RollbackAsync(ct);
-            return Conflict(new { message = "الموعد الجديد غير متاح أو متعارض مع موعد آخر" });
-        }
-
-        if (await ExceedsHourlyCapacityAsync(clinic, clinicId.Value, req.NewDate, req.NewStartTime, appt.Id, ct))
-        {
-            await tx.RollbackAsync(ct);
-            return Conflict(new { message = "تم بلوغ الحد الأقصى للحجوزات في هذه الساعة للعيادة" });
-        }
-
-        appt.AppointmentDate = req.NewDate;
-        appt.StartTime = req.NewStartTime;
-        appt.EndTime = newEnd;
-        appt.ProposedDate = null;
-        appt.ProposedStartTime = null;
-        appt.ClinicDecisionNote = string.IsNullOrWhiteSpace(req.NoteAr)
-            ? $"تم تعديل الموعد إلى {req.NewDate:yyyy-MM-dd} {req.NewStartTime:hh\\:mm}"
-            : req.NoteAr.Trim();
-
-        _lifecycle.RecordTransition(
-            appt,
-            AppointmentStatus.Confirmed,
-            StatusActorRole.ClinicAdmin,
-            GetActingUserLabel(),
-            "ClinicReschedule",
-            appt.ClinicDecisionNote);
-        _notifications.QueueNotification(
-            appt.PatientPhone, appt.Id, appt.BookingReference, "AppointmentRescheduled",
-            "تم تعديل موعدك من العيادة", "Appointment Rescheduled by Clinic",
-            $"تم تعديل موعد {appt.BookingReference} إلى {req.NewDate:yyyy-MM-dd} الساعة {req.NewStartTime:hh\\:mm}",
-            $"Booking {appt.BookingReference} was rescheduled to {req.NewDate:yyyy-MM-dd} at {req.NewStartTime:hh\\:mm}");
-
-        await _db.SaveChangesAsync(ct);
-        await tx.CommitAsync(ct);
-
-        await _webhookQueue.EnqueueAsync(new WebhookJob(appt.Id, "appointment.rescheduled"), ct);
+        var appt = res.Data!;
         return Ok(new { message = "تم تعديل موعد الحجز بنجاح", appt.BookingReference, appt.AppointmentDate });
     }
 
@@ -1230,23 +1255,11 @@ public class ClinicPortalController : ControllerBase
         var clinicId = GetClinicId();
         if (clinicId == null) return Unauthorized();
 
-        var appt = await _db.Appointments
-            .FirstOrDefaultAsync(a => a.Id == id && a.ClinicId == clinicId.Value, ct);
-        if (appt == null) return NotFound(new { message = "الموعد غير موجود" });
+        var res = await _bookingTx.CheckInAsync(clinicId.Value, id, GetActingUserLabel(), ct);
+        if (!res.Success)
+            return StatusCode(res.HttpStatusCode, new { error = res.ErrorCode, message = res.ErrorMessageAr });
 
-        if (appt.Status != AppointmentStatus.Confirmed && appt.Status != AppointmentStatus.SyncedWithClinic)
-            return BadRequest(new { message = "يمكن تسجيل الوصول للمواعيد المؤكدة فقط" });
-
-        _lifecycle.RecordTransition(
-            appt,
-            appt.Status,
-            StatusActorRole.ClinicAdmin,
-            GetActingUserLabel(),
-            "PatientCheckedIn",
-            "تم تسجيل وصول المريض في العيادة");
-
-        await _db.SaveChangesAsync(ct);
-        return Ok(new { message = "تم تسجيل وصول المريض بنجاح", appt.BookingReference });
+        return Ok(new { message = "تم تسجيل وصول المريض بنجاح", res.Data!.BookingReference });
     }
 
     [HttpPost("appointments/{id:int}/complete")]
@@ -1255,23 +1268,31 @@ public class ClinicPortalController : ControllerBase
         var clinicId = GetClinicId();
         if (clinicId == null) return Unauthorized();
 
-        var appt = await _db.Appointments
-            .FirstOrDefaultAsync(a => a.Id == id && a.ClinicId == clinicId.Value, ct);
-        if (appt == null) return NotFound(new { message = "الموعد غير موجود" });
+        var res = await _bookingTx.TransitionStatusAsync(
+            appointmentId: id,
+            bookingReference: null,
+            scopedClinicId: clinicId.Value,
+            targetStatus: AppointmentStatus.Completed,
+            actorRole: StatusActorRole.ClinicAdmin,
+            changedBy: GetActingUserLabel(),
+            source: "ClinicPortal",
+            reason: "ClinicCompleted",
+            notes: "تم إتمام الزيارة الطبية",
+            webhookEventType: "appointment.completed",
+            ct: ct);
 
-        if (!_lifecycle.CanTransition(appt.Status, AppointmentStatus.Completed, StatusActorRole.ClinicAdmin))
-            return BadRequest(new { message = "لا يمكن إكمال الموعد في حالته الحالية" });
+        if (!res.Success)
+        {
+            return StatusCode(res.HttpStatusCode, new
+            {
+                error = res.ErrorCode,
+                message = res.HttpStatusCode == StatusCodes.Status404NotFound
+                    ? "الموعد غير موجود"
+                    : "لا يمكن إكمال الموعد في حالته الحالية"
+            });
+        }
 
-        _lifecycle.RecordTransition(
-            appt,
-            AppointmentStatus.Completed,
-            StatusActorRole.ClinicAdmin,
-            GetActingUserLabel(),
-            "ClinicCompleted",
-            "تم إتمام الزيارة الطبية");
-
-        await _db.SaveChangesAsync(ct);
-        await _webhookQueue.EnqueueAsync(new WebhookJob(appt.Id, "appointment.completed"), ct);
+        var appt = res.Data!;
         return Ok(new { message = "تم تسجيل اكتمال الموعد بنجاح", appt.BookingReference, appt.Status });
     }
 
@@ -1281,32 +1302,42 @@ public class ClinicPortalController : ControllerBase
         var clinicId = GetClinicId();
         if (clinicId == null) return Unauthorized();
 
-        var appt = await _db.Appointments
-            .FirstOrDefaultAsync(a => a.Id == id && a.ClinicId == clinicId.Value, ct);
-        if (appt == null) return NotFound(new { message = "الموعد غير موجود" });
-
-        if (!_lifecycle.CanTransition(appt.Status, AppointmentStatus.CancelledByClinic, StatusActorRole.ClinicAdmin))
-            return BadRequest(new { message = "لا يمكن إلغاء الموعد في حالته الحالية" });
-
-        appt.ClinicDecisionNote = string.IsNullOrWhiteSpace(req?.ReasonAr)
+        var note = string.IsNullOrWhiteSpace(req?.ReasonAr)
             ? "تم إلغاء الموعد من قبل العيادة"
             : req!.ReasonAr!.Trim();
 
-        _lifecycle.RecordTransition(
-            appt,
-            AppointmentStatus.CancelledByClinic,
-            StatusActorRole.ClinicAdmin,
-            GetActingUserLabel(),
-            "CancelledByClinic",
-            appt.ClinicDecisionNote);
-        _notifications.QueueNotification(
-            appt.PatientPhone, appt.Id, appt.BookingReference, "BookingCancelled",
-            "تم إلغاء الموعد من العيادة", "Appointment Cancelled by Clinic",
-            $"تم إلغاء الحجز {appt.BookingReference}: {appt.ClinicDecisionNote}",
-            $"Booking {appt.BookingReference} was cancelled by the clinic.");
+        var res = await _bookingTx.TransitionStatusAsync(
+            appointmentId: id,
+            bookingReference: null,
+            scopedClinicId: clinicId.Value,
+            targetStatus: AppointmentStatus.CancelledByClinic,
+            actorRole: StatusActorRole.ClinicAdmin,
+            changedBy: GetActingUserLabel(),
+            source: "ClinicPortal",
+            reason: "CancelledByClinic",
+            notes: note,
+            clinicDecisionNote: note,
+            webhookEventType: "appointment.cancelled",
+            patientNotification: (
+                "BookingCancelled",
+                "تم إلغاء الموعد من العيادة",
+                "Appointment Cancelled by Clinic",
+                $"تم إلغاء الحجز {{ref}}: {note}",
+                "Booking {ref} was cancelled by the clinic."),
+            ct: ct);
 
-        await _db.SaveChangesAsync(ct);
-        await _webhookQueue.EnqueueAsync(new WebhookJob(appt.Id, "appointment.cancelled"), ct);
+        if (!res.Success)
+        {
+            return StatusCode(res.HttpStatusCode, new
+            {
+                error = res.ErrorCode,
+                message = res.HttpStatusCode == StatusCodes.Status404NotFound
+                    ? "الموعد غير موجود"
+                    : "لا يمكن إلغاء الموعد في حالته الحالية"
+            });
+        }
+
+        var appt = res.Data!;
         return Ok(new { message = "تم إلغاء الموعد من قبل العيادة", appt.BookingReference, appt.Status });
     }
 
@@ -1316,80 +1347,47 @@ public class ClinicPortalController : ControllerBase
         var clinicId = GetClinicId();
         if (clinicId == null) return Unauthorized();
 
-        var appt = await _db.Appointments
-            .FirstOrDefaultAsync(a => a.Id == id && a.ClinicId == clinicId.Value, ct);
-        if (appt == null) return NotFound(new { message = "الموعد غير موجود" });
+        var res = await _bookingTx.TransitionStatusAsync(
+            appointmentId: id,
+            bookingReference: null,
+            scopedClinicId: clinicId.Value,
+            targetStatus: AppointmentStatus.NoShow,
+            actorRole: StatusActorRole.ClinicAdmin,
+            changedBy: GetActingUserLabel(),
+            source: "ClinicPortal",
+            reason: "PatientNoShow",
+            notes: "لم يحضر المريض في الموعد المحدد",
+            webhookEventType: "appointment.no_show",
+            ct: ct);
 
-        if (!_lifecycle.CanTransition(appt.Status, AppointmentStatus.NoShow, StatusActorRole.ClinicAdmin))
-            return BadRequest(new { message = "لا يمكن تسجيل عدم الحضور لهذا الموعد في حالته الحالية" });
+        if (!res.Success)
+        {
+            return StatusCode(res.HttpStatusCode, new
+            {
+                error = res.ErrorCode,
+                message = res.HttpStatusCode == StatusCodes.Status404NotFound
+                    ? "الموعد غير موجود"
+                    : "لا يمكن تسجيل عدم الحضور لهذا الموعد في حالته الحالية"
+            });
+        }
 
-        _lifecycle.RecordTransition(
-            appt,
-            AppointmentStatus.NoShow,
-            StatusActorRole.ClinicAdmin,
-            GetActingUserLabel(),
-            "PatientNoShow",
-            "لم يحضر المريض في الموعد المحدد");
-
-        await _db.SaveChangesAsync(ct);
-        await _webhookQueue.EnqueueAsync(new WebhookJob(appt.Id, "appointment.no_show"), ct);
+        var appt = res.Data!;
         return Ok(new { message = "تم تسجيل الموعد كـ لم يحضر", appt.BookingReference, appt.Status });
     }
 
+    [EnableRateLimiting(MawaidiRateLimitPolicies.BookingWrite)]
     [HttpPost("appointments/manual")]
     public async Task<IActionResult> CreateManualAppointment([FromBody] ManualAppointmentRequest req, CancellationToken ct)
     {
         var clinicId = GetClinicId();
         if (clinicId == null) return Unauthorized();
 
-        var doctor = await _db.Doctors
-            .FirstOrDefaultAsync(d => d.Id == req.DoctorId && d.ClinicId == clinicId.Value && d.IsActive, ct);
-        if (doctor == null) return NotFound(new { message = "الطبيب غير تابع لهذه العيادة" });
+        var res = await _bookingTx.CreateManualClinicBookingAsync(clinicId.Value, GetActingUserLabel(), req, ct);
+        if (!res.Success)
+            return StatusCode(res.HttpStatusCode, new { error = res.ErrorCode, message = res.ErrorMessageAr });
 
-        var normalizedPhone = req.PatientPhone.Trim();
-        var isBlocked = await _db.BlockedPatients.AnyAsync(b => b.PatientPhone == normalizedPhone, ct);
-        if (isBlocked)
-            return BadRequest(new { message = "رقم الهاتف محظور من تسجيل حجوزات" });
-
-        var clinic = await _db.Clinics.FirstOrDefaultAsync(c => c.Id == clinicId.Value, ct);
-        var duration = TimeSpan.FromMinutes(Math.Max(10, doctor.SlotDurationMinutes));
-        var endTime = req.StartTime + duration;
-
-        await using var tx = await _db.Database.BeginTransactionAsync(ct);
-
-        var available = await _slotEngine.IsSlotAvailableAsync(doctor.Id, req.AppointmentDate, req.StartTime, endTime, ct);
-        if (!available)
-        {
-            await tx.RollbackAsync(ct);
-            return Conflict(new { message = "هذا الوقت غير متاح أو متعارض مع موعد آخر" });
-        }
-
-        if (await ExceedsHourlyCapacityAsync(clinic, clinicId.Value, req.AppointmentDate, req.StartTime, null, ct))
-        {
-            await tx.RollbackAsync(ct);
-            return Conflict(new { message = "تم بلوغ الحد الأقصى للحجوزات في هذه الساعة للعيادة" });
-        }
-
-        var appt = new Appointment
-        {
-            BookingReference = $"MWD-{DateTime.UtcNow:yyMMdd}-{Random.Shared.Next(1000, 9999)}",
-            ClinicId = clinicId.Value,
-            DoctorId = doctor.Id,
-            PatientName = req.PatientName.Trim(),
-            PatientPhone = normalizedPhone,
-            VisitType = req.VisitType == 0 ? VisitType.NewVisit : req.VisitType,
-            PatientNotes = req.PatientNotes?.Trim(),
-            AppointmentDate = req.AppointmentDate,
-            StartTime = req.StartTime,
-            EndTime = endTime,
-            Status = AppointmentStatus.Confirmed
-        };
-
-        _db.Appointments.Add(appt);
-        _lifecycle.RecordTransition(appt, AppointmentStatus.Confirmed, StatusActorRole.ClinicAdmin, GetActingUserLabel(), "ManualClinicBooking", req.PatientNotes);
-        await _db.SaveChangesAsync(ct);
-        await tx.CommitAsync(ct);
-
+        var appt = res.Data!;
+        await _audit.LogHttpActorAsync("ManualAppointmentCreated", "Appointment", appt.Id.ToString(), "Success", clinicId, new { appt.BookingReference, appt.DoctorId }, ct);
         return CreatedAtAction(nameof(GetAppointments), new { date = appt.AppointmentDate }, new
         {
             message = "تم تسجيل الحجز اليدوي بنجاح",
@@ -1401,7 +1399,7 @@ public class ClinicPortalController : ControllerBase
         });
     }
 
-    [Authorize(Roles = "ClinicOwner,ClinicAdmin")]
+    [Authorize(Policy = MawaidiPolicies.ClinicOwnerOnly)]
     [HttpPut("settings")]
     public async Task<IActionResult> UpdateSettings([FromBody] UpdateClinicSettingsRequest req, CancellationToken ct)
     {
@@ -1416,6 +1414,7 @@ public class ClinicPortalController : ControllerBase
         clinic.WebhookUrl = string.IsNullOrWhiteSpace(req.WebhookUrl) ? null : req.WebhookUrl.Trim();
 
         await _db.SaveChangesAsync(ct);
+        await _audit.LogHttpActorAsync("ClinicSettingsUpdated", "Clinic", clinic.Id.ToString(), "Success", clinicId, new { clinic.AutoApproveBookings }, ct);
         return Ok(new
         {
             message = "تم تحديث إعدادات العيادة بنجاح",
@@ -1425,7 +1424,7 @@ public class ClinicPortalController : ControllerBase
         });
     }
 
-    [Authorize(Roles = "ClinicOwner,ClinicAdmin")]
+    [Authorize(Policy = MawaidiPolicies.ClinicOwnerOnly)]
     [HttpGet("treatments")]
     public async Task<IActionResult> GetPortalTreatments(CancellationToken ct)
     {
@@ -1454,7 +1453,7 @@ public class ClinicPortalController : ControllerBase
         return Ok(items);
     }
 
-    [Authorize(Roles = "ClinicOwner,ClinicAdmin")]
+    [Authorize(Policy = MawaidiPolicies.ClinicOwnerOnly)]
     [HttpPost("treatments")]
     public async Task<IActionResult> CreatePortalTreatment([FromBody] PortalUpsertTreatmentRequest req, CancellationToken ct)
     {
@@ -1502,7 +1501,7 @@ public class ClinicPortalController : ControllerBase
         });
     }
 
-    [Authorize(Roles = "ClinicOwner,ClinicAdmin")]
+    [Authorize(Policy = MawaidiPolicies.ClinicOwnerOnly)]
     [HttpPut("treatments/{treatmentId:int}")]
     public async Task<IActionResult> UpdatePortalTreatment(
         int treatmentId,
@@ -1549,7 +1548,7 @@ public class ClinicPortalController : ControllerBase
         });
     }
 
-    [Authorize(Roles = "ClinicOwner,ClinicAdmin")]
+    [Authorize(Policy = MawaidiPolicies.ClinicOwnerOnly)]
     [HttpDelete("treatments/{treatmentId:int}")]
     public async Task<IActionResult> DeletePortalTreatment(int treatmentId, CancellationToken ct)
     {
@@ -1563,5 +1562,83 @@ public class ClinicPortalController : ControllerBase
         _db.ClinicTreatments.Remove(entity);
         await _db.SaveChangesAsync(ct);
         return Ok(new { message = "تم حذف الخدمة العلاجية بنجاح", treatmentId });
+    }
+
+    [HttpGet("notifications/events")]
+    public async Task<IActionResult> GetClinicNotificationEvents(CancellationToken ct)
+    {
+        var clinicId = GetClinicId();
+        if (clinicId == null) return Unauthorized();
+
+        var clinicApptRefs = await _db.Appointments
+            .AsNoTracking()
+            .Where(a => a.ClinicId == clinicId.Value)
+            .OrderByDescending(a => a.Id)
+            .Take(80)
+            .Select(a => new { a.Id, a.BookingReference })
+            .ToListAsync(ct);
+
+        var apptIds = clinicApptRefs.Select(a => a.Id).ToList();
+
+        var recentOutbox = apptIds.Count == 0
+            ? new List<object>()
+            : (await _db.OutboxMessages
+                .AsNoTracking()
+                .OrderByDescending(m => m.Id)
+                .Take(200)
+                .ToListAsync(ct))
+                .Where(m => clinicApptRefs.Any(r => m.CorrelationId == r.BookingReference))
+                .Take(30)
+                .Select(m => (object)new
+                {
+                    m.Id,
+                    m.EventType,
+                    status = m.Status.ToString(),
+                    m.RetryCount,
+                    m.CreatedAt,
+                    m.ProcessedAt,
+                    m.NextRetryAt,
+                    m.LastError,
+                    m.CorrelationId
+                })
+                .ToList();
+
+        var recentWebhooks = await _db.WebhookDeliveryLogs
+            .AsNoTracking()
+            .Where(w => w.ClinicId == clinicId.Value)
+            .OrderByDescending(w => w.Id)
+            .Take(20)
+            .Select(w => new
+            {
+                w.Id,
+                w.AppointmentId,
+                w.EventType,
+                w.IsSuccess,
+                w.ResponseStatusCode,
+                w.AttemptCount,
+                w.SentAt
+            })
+            .ToListAsync(ct);
+
+        return Ok(new
+        {
+            outboxEvents = recentOutbox,
+            webhookDeliveries = recentWebhooks
+        });
+    }
+
+    private static bool IsValidImageHeader(byte[] bytes, int length, string ext)
+    {
+        if (length < 4) return false;
+        if (ext is ".jpg" or ".jpeg")
+            return length >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF;
+        if (ext == ".png")
+            return length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47;
+        if (ext == ".gif")
+            return length >= 4 && bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x38;
+        if (ext == ".webp")
+            return length >= 12 && bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46
+                && bytes[8] == 0x57 && bytes[9] == 0x45 && bytes[10] == 0x42 && bytes[11] == 0x50;
+        return false;
     }
 }

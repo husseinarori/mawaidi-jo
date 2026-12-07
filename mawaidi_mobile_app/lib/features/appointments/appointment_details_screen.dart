@@ -90,6 +90,7 @@ class _AppointmentDetailsScreenState extends State<AppointmentDetailsScreen> {
     DateTime pickedDate = DateTime.now().add(const Duration(days: 1));
     List<TimeSlotItem> slots = const [];
     String? chosenSlot;
+    bool saving = false;
 
     Future<void> fetchSlots(StateSetter setModal) async {
       final iso = '${pickedDate.year}-${pickedDate.month.toString().padLeft(2, '0')}-${pickedDate.day.toString().padLeft(2, '0')}';
@@ -150,9 +151,10 @@ class _AppointmentDetailsScreenState extends State<AppointmentDetailsScreen> {
                   ),
                 const SizedBox(height: 16),
                 FilledButton(
-                  onPressed: chosenSlot == null
+                  onPressed: (chosenSlot == null || saving)
                       ? null
                       : () async {
+                          setModal(() => saving = true);
                           try {
                             await widget.appState.repo.rescheduleAppointment(
                               reference: d.bookingReference,
@@ -165,10 +167,17 @@ class _AppointmentDetailsScreenState extends State<AppointmentDetailsScreen> {
                           } on ApiException catch (e) {
                             if (ctx.mounted) {
                               ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(e.message)));
+                              if (e.statusCode == 409) {
+                                await fetchSlots(setModal);
+                              }
                             }
+                          } finally {
+                            if (ctx.mounted) setModal(() => saving = false);
                           }
                         },
-                  child: Text(AppStrings.tr(lang, 'حفظ الموعد الجديد', 'Save New Slot')),
+                  child: saving
+                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                      : Text(AppStrings.tr(lang, 'حفظ الموعد الجديد', 'Save New Slot')),
                 ),
               ],
             ),

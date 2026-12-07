@@ -11,8 +11,31 @@ public record SuperAdminLoginRequest(
 public record SuperAdminLoginResponse(
     string Token,
     string Username,
-    string Role
+    string Role,
+    string? RefreshToken = null,
+    DateTime? ExpiresAtUtc = null,
+    Guid? SessionId = null,
+    bool MustChangePassword = false,
+    bool MfaEnabled = false
 );
+
+public record RefreshTokenRequest([Required] string RefreshToken);
+
+public record LogoutRequest(string? RefreshToken = null);
+
+public record ChangePasswordRequest(
+    [Required] string CurrentPassword,
+    [Required, MinLength(8), MaxLength(128)] string NewPassword
+);
+
+public record CreateSuperAdminAccountRequest(
+    [Required, MinLength(3), MaxLength(100)] string Username,
+    [Required, MinLength(2), MaxLength(150)] string FullName,
+    [EmailAddress, MaxLength(180)] string? Email,
+    [Required, MinLength(8), MaxLength(128)] string Password
+);
+
+public record ToggleSuperAdminStatusRequest(bool? IsActive);
 
 public record AdminClinicListItemDto(
     int Id,

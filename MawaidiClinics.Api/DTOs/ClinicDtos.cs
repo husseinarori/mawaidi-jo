@@ -46,7 +46,9 @@ public record CreateAppointmentRequest(
     VisitType VisitType,
     [MaxLength(500)] string? PatientNotes,
     [Required] DateOnly AppointmentDate,
-    [Required] TimeSpan StartTime
+    [Required] TimeSpan StartTime,
+    int? TreatmentId = null,
+    int? DurationMinutes = null
 );
 
 public record RescheduleAppointmentRequest(
@@ -114,7 +116,9 @@ public record ManualAppointmentRequest(
     VisitType VisitType,
     string? PatientNotes,
     [Required] DateOnly AppointmentDate,
-    [Required] TimeSpan StartTime
+    [Required] TimeSpan StartTime,
+    int? TreatmentId = null,
+    int? DurationMinutes = null
 );
 
 public record UpdateClinicSettingsRequest(

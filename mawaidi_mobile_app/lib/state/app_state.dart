@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import '../data/models/patient_models.dart';
 import '../data/repositories/mawaidi_repository.dart';
 import '../data/services/api_client.dart';
@@ -8,11 +9,16 @@ class AppState extends ChangeNotifier {
   final SessionService session;
   late final ApiClient apiClient;
   late final MawaidiRepository repo;
+  Future<bool>? _refreshFuture;
 
-  AppState({SessionService? sessionService}) : session = sessionService ?? SessionService() {
+  AppState({SessionService? sessionService, http.Client? httpClient})
+      : session = sessionService ?? SessionService() {
     apiClient = ApiClient(
       tokenProvider: () => _token ?? '',
+      langProvider: () => _lang,
+      onTryRefresh: _tryRefreshSession,
       onUnauthorized: _handleSessionExpired,
+      httpClient: httpClient,
     );
     repo = MawaidiRepository(apiClient);
   }
@@ -21,6 +27,7 @@ class AppState extends ChangeNotifier {
   bool _onboardingSeen = false;
   String _lang = 'ar';
   String? _token;
+  String? _refreshToken;
   PatientProfile? _profile;
   String _savedName = '';
   String _savedPhone = '';
@@ -99,6 +106,7 @@ class AppState extends ChangeNotifier {
     _savedPhone = contact.phone;
     _savedEmail = contact.email;
     _token = await session.getToken();
+    _refreshToken = await session.getRefreshToken();
     _favoriteIds = await session.getLocalFavoriteIds();
     _favoriteDoctorIds = await session.getLocalFavoriteDoctorIds();
 
@@ -121,10 +129,38 @@ class AppState extends ChangeNotifier {
     await loadHomeData();
   }
 
+  Future<bool> _tryRefreshSession() async {
+    final existing = _refreshFuture;
+    if (existing != null) return existing;
+
+    final future = () async {
+      final rt = _refreshToken;
+      if (rt == null || rt.isEmpty) return false;
+      try {
+        final rotated = await repo.refreshPatientToken(rt);
+        if (rotated == null || rotated.token.isEmpty) return false;
+        _token = rotated.token;
+        _refreshToken = rotated.refreshToken.isNotEmpty ? rotated.refreshToken : rt;
+        await session.setToken(_token);
+        await session.setRefreshToken(_refreshToken);
+        return true;
+      } catch (_) {
+        return false;
+      } finally {
+        _refreshFuture = null;
+      }
+    }();
+
+    _refreshFuture = future;
+    return future;
+  }
+
   Future<void> _handleSessionExpired() async {
     _token = null;
+    _refreshToken = null;
     _profile = null;
     _notifications = const [];
+    _myAppointments = const [];
     await session.clearAuth();
     notifyListeners();
   }
@@ -227,6 +263,11 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> refreshAppointments({String? phoneOverride}) async {
+    if (!isAuthenticated) {
+      _myAppointments = const [];
+      notifyListeners();
+      return;
+    }
     final targetPhone = (phoneOverride ?? savedPhone).trim();
     if (targetPhone.isEmpty) {
       _myAppointments = const [];
@@ -307,11 +348,16 @@ class AppState extends ChangeNotifier {
   Future<void> login({required String phone, required String password}) async {
     final res = await repo.loginPatient(phone: phone, password: password);
     _token = res.token;
+    _token = res.token;
+    _refreshToken = res.refreshToken;
     _profile = res.profile;
     _savedName = res.profile.fullName;
     _savedPhone = res.profile.phone;
     _savedEmail = res.profile.email ?? '';
     await session.setToken(res.token);
+    if (res.refreshToken.isNotEmpty) {
+      await session.setRefreshToken(res.refreshToken);
+    }
     await session.saveContact(name: _savedName, phone: _savedPhone, email: _savedEmail);
     notifyListeners();
     await Future.wait([refreshAppointments(), refreshFavorites(), refreshNotifications()]);
@@ -331,11 +377,15 @@ class AppState extends ChangeNotifier {
       preferredLanguage: _lang,
     );
     _token = res.token;
+    _refreshToken = res.refreshToken;
     _profile = res.profile;
     _savedName = res.profile.fullName;
     _savedPhone = res.profile.phone;
     _savedEmail = res.profile.email ?? '';
     await session.setToken(res.token);
+    if (res.refreshToken.isNotEmpty) {
+      await session.setRefreshToken(res.refreshToken);
+    }
     await session.saveContact(name: _savedName, phone: _savedPhone, email: _savedEmail);
     notifyListeners();
     await Future.wait([refreshAppointments(), refreshFavorites(), refreshNotifications()]);
@@ -374,6 +424,11 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> logout() async {
+    if (isAuthenticated) {
+      try {
+        await repo.logoutSession(_refreshToken);
+      } catch (_) {}
+    }
     await _handleSessionExpired();
   }
 }

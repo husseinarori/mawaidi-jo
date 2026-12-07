@@ -2,27 +2,51 @@
 using MawaidiClinics.Api.Data;
 using MawaidiClinics.Api.DTOs;
 using MawaidiClinics.Api.Models;
+using MawaidiClinics.Api.Security;
 using MawaidiClinics.Api.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 namespace MawaidiClinics.Api.Controllers;
 
 [ApiController]
 [Route("api/v1/admin")]
-[Authorize(Roles = "SuperAdmin")]
+[Authorize(Policy = MawaidiPolicies.SuperAdminOnly)]
+[EnableRateLimiting(MawaidiRateLimitPolicies.AdminApi)]
 public class SuperAdminController : ControllerBase
 {
     private readonly AppDbContext _db;
     private readonly IWebhookQueue _webhookQueue;
-    private readonly IBookingLifecycleService _lifecycle;
+    private readonly IBookingTransactionService _bookingTx;
+    private readonly IPasswordSecurityService _passwords;
+    private readonly ITokenAndSessionService _tokens;
+    private readonly IAuditLogService _audit;
+    private readonly IJordanTimeProvider _timeProvider;
+    private readonly IOutboxService? _outbox;
+    private readonly INotificationChannelRouter? _notificationChannels;
 
-    public SuperAdminController(AppDbContext db, IWebhookQueue webhookQueue, IBookingLifecycleService lifecycle)
+    public SuperAdminController(
+        AppDbContext db,
+        IWebhookQueue webhookQueue,
+        IBookingTransactionService bookingTx,
+        IPasswordSecurityService passwords,
+        ITokenAndSessionService tokens,
+        IAuditLogService audit,
+        IJordanTimeProvider timeProvider,
+        IOutboxService? outbox = null,
+        INotificationChannelRouter? notificationChannels = null)
     {
         _db = db;
         _webhookQueue = webhookQueue;
-        _lifecycle = lifecycle;
+        _bookingTx = bookingTx;
+        _passwords = passwords;
+        _tokens = tokens;
+        _audit = audit;
+        _timeProvider = timeProvider;
+        _outbox = outbox;
+        _notificationChannels = notificationChannels;
     }
 
     [HttpGet("overview")]
@@ -120,10 +144,12 @@ public class SuperAdminController : ControllerBase
             ? $"Mwd@{RandomNumberGenerator.GetInt32(100000, 999999)}"
             : req.InitialPassword;
 
+        var passwordHash = _passwords.HashPassword(rawPassword);
+
         var clinic = new Clinic
         {
             ClinicCode = code,
-            PasswordHash = BCrypt.Net.BCrypt.HashPassword(rawPassword),
+            PasswordHash = passwordHash,
             AutoApproveBookings = req.AutoApproveBookings,
             MaxPatientsPerHour = Math.Clamp(req.MaxPatientsPerHour, 1, 12),
             NameAr = req.NameAr.Trim(),
@@ -152,6 +178,8 @@ public class SuperAdminController : ControllerBase
             IsActive = true
         });
         await _db.SaveChangesAsync(ct);
+
+        await _audit.LogHttpActorAsync("ClinicCreated", "Clinic", clinic.Id.ToString(), "Success", clinic.Id, new { clinic.ClinicCode, clinic.NameAr }, ct);
 
         return Ok(new
         {
@@ -184,6 +212,7 @@ public class SuperAdminController : ControllerBase
         clinic.WebhookUrl = string.IsNullOrWhiteSpace(req.WebhookUrl) ? null : req.WebhookUrl.Trim();
 
         await _db.SaveChangesAsync(ct);
+        await _audit.LogHttpActorAsync("ClinicUpdated", "Clinic", clinic.Id.ToString(), "Success", clinic.Id, new { clinic.IsActive }, ct);
         return Ok(new { message = "تم تحديث بيانات العيادة بنجاح" });
     }
 
@@ -209,6 +238,12 @@ public class SuperAdminController : ControllerBase
         }
         await _db.SaveChangesAsync(ct);
 
+        if (!clinic.IsActive)
+        {
+            await _tokens.RevokeAllSessionsForClinicAsync(clinic.Id, "ClinicDisabled", ct);
+        }
+
+        await _audit.LogHttpActorAsync("ClinicActiveToggled", "Clinic", clinic.Id.ToString(), "Success", clinic.Id, new { clinic.IsActive }, ct);
         return Ok(new { clinic.Id, clinic.IsActive });
     }
 
@@ -220,13 +255,14 @@ public class SuperAdminController : ControllerBase
             return NotFound(new { message = "العيادة غير موجودة" });
 
         var newPassword = $"Mwd@{RandomNumberGenerator.GetInt32(100000, 999999)}";
-        clinic.PasswordHash = BCrypt.Net.BCrypt.HashPassword(newPassword);
+        clinic.PasswordHash = _passwords.HashPassword(newPassword);
 
         var primaryOwner = await _db.ClinicUsers
             .FirstOrDefaultAsync(u => u.ClinicId == clinic.Id && u.Role == "ClinicOwner", ct);
         if (primaryOwner != null)
         {
             primaryOwner.PasswordHash = clinic.PasswordHash;
+            primaryOwner.PasswordChangedAtUtc = _timeProvider.UtcNow;
             primaryOwner.IsActive = clinic.IsActive;
         }
         else
@@ -243,6 +279,10 @@ public class SuperAdminController : ControllerBase
         }
 
         await _db.SaveChangesAsync(ct);
+        if (primaryOwner != null)
+            await _tokens.RevokeAllSessionsForActorAsync(SecurityActorTypes.ClinicUser, primaryOwner.Id, "CredentialsResetByAdmin", ct: ct);
+
+        await _audit.LogHttpActorAsync("ClinicCredentialsReset", "Clinic", clinic.Id.ToString(), "Success", clinic.Id, ct: ct);
 
         return Ok(new ResetClinicCredentialsResponse(
             ClinicId: clinic.Id,
@@ -276,9 +316,14 @@ public class SuperAdminController : ControllerBase
             })
             .ToListAsync(ct);
 
-        var blockedMap = await _db.BlockedPatients
+        var blockedRows = await _db.BlockedPatients
             .AsNoTracking()
-            .ToDictionaryAsync(b => b.PatientPhone, ct);
+            .ToListAsync(ct);
+        var blockedMap = blockedRows
+            .GroupBy(b => b.PatientPhone)
+            .ToDictionary(
+                g => g.Key,
+                g => g.OrderBy(x => x.ClinicId == null ? 0 : 1).ThenByDescending(x => x.BlockedAtUtc).First());
 
         var safePage = Math.Max(1, page);
         var safeSize = Math.Clamp(pageSize, 1, 500);
@@ -327,17 +372,19 @@ public class SuperAdminController : ControllerBase
         if (string.IsNullOrWhiteSpace(phone))
             return BadRequest(new { message = "رقم الهاتف مطلوب" });
 
-        var existing = await _db.BlockedPatients.FirstOrDefaultAsync(b => b.PatientPhone == phone, ct);
+        var existing = await _db.BlockedPatients.FirstOrDefaultAsync(b => b.ClinicId == null && b.PatientPhone == phone, ct);
         if (existing == null)
         {
             _db.BlockedPatients.Add(new BlockedPatient
             {
+                ClinicId = null,
                 PatientPhone = phone,
                 ReasonAr = string.IsNullOrWhiteSpace(req.ReasonAr) ? "حظر إداري من منصة مواعيدي" : req.ReasonAr.Trim()
             });
             await _db.SaveChangesAsync(ct);
         }
 
+        await _audit.LogHttpActorAsync("AdminBlockedPatient", "BlockedPatient", phone, "Success", null, new { phone }, ct);
         return Ok(new { message = "تم حظر رقم المريض بنجاح", phone });
     }
 
@@ -345,13 +392,14 @@ public class SuperAdminController : ControllerBase
     public async Task<IActionResult> UnblockPatient(string phone, CancellationToken ct)
     {
         var decoded = Uri.UnescapeDataString(phone).Trim();
-        var existing = await _db.BlockedPatients.FirstOrDefaultAsync(b => b.PatientPhone == decoded, ct);
+        var existing = await _db.BlockedPatients.FirstOrDefaultAsync(b => b.ClinicId == null && b.PatientPhone == decoded, ct);
         if (existing != null)
         {
             _db.BlockedPatients.Remove(existing);
             await _db.SaveChangesAsync(ct);
         }
 
+        await _audit.LogHttpActorAsync("AdminUnblockedPatient", "BlockedPatient", decoded, "Success", null, new { phone = decoded }, ct);
         return Ok(new { message = "تم فك الحظر عن رقم المريض", phone = decoded });
     }
 
@@ -420,17 +468,24 @@ public class SuperAdminController : ControllerBase
         [FromBody] AdminChangeAppointmentStatusRequest req,
         CancellationToken ct)
     {
-        var appt = await _db.Appointments.FirstOrDefaultAsync(a => a.Id == id, ct);
-        if (appt == null)
-            return NotFound(new { message = "الموعد غير موجود" });
+        var res = await _bookingTx.TransitionStatusAsync(
+            appointmentId: id,
+            bookingReference: null,
+            scopedClinicId: null,
+            targetStatus: req.NewStatus,
+            actorRole: StatusActorRole.SuperAdmin,
+            changedBy: User.Identity?.Name ?? "SuperAdmin",
+            source: "SuperAdmin",
+            reason: "AdminStatusOverride",
+            notes: req.NoteAr,
+            clinicDecisionNote: string.IsNullOrWhiteSpace(req.NoteAr) ? null : req.NoteAr.Trim(),
+            webhookEventType: "appointment.admin_updated",
+            ct: ct);
 
-        if (!string.IsNullOrWhiteSpace(req.NoteAr))
-            appt.ClinicDecisionNote = req.NoteAr.Trim();
-        _lifecycle.RecordTransition(appt, req.NewStatus, StatusActorRole.SuperAdmin, User.Identity?.Name ?? "SuperAdmin", "AdminStatusOverride", req.NoteAr);
+        if (!res.Success)
+            return StatusCode(res.HttpStatusCode, new { error = res.ErrorCode, message = res.ErrorMessageAr });
 
-        await _db.SaveChangesAsync(ct);
-        await _webhookQueue.EnqueueAsync(new WebhookJob(appt.Id, "appointment.admin_updated"), ct);
-
+        var appt = res.Data!;
         return Ok(new { message = "تم تحديث حالة الموعد إدارياً", appt.Id, appt.Status });
     }
 
@@ -478,5 +533,215 @@ public class SuperAdminController : ControllerBase
 
         await _webhookQueue.EnqueueAsync(new WebhookJob(log.AppointmentId, log.EventType), ct);
         return Ok(new { message = "تمت إعادة إرسال الـ Webhook إلى الطابور الخلفي" });
+    }
+
+    [HttpGet("admins")]
+    public async Task<IActionResult> GetSuperAdmins(CancellationToken ct)
+    {
+        var admins = await _db.SuperAdminAccounts
+            .AsNoTracking()
+            .OrderBy(a => a.Id)
+            .Select(a => new
+            {
+                a.Id,
+                a.Username,
+                a.FullName,
+                a.Email,
+                a.IsActive,
+                a.MustChangePassword,
+                a.MfaEnabled,
+                a.FailedLoginCount,
+                a.LockoutEndUtc,
+                a.LastLoginAtUtc,
+                a.CreatedAt
+            })
+            .ToListAsync(ct);
+        return Ok(admins);
+    }
+
+    [HttpPost("admins")]
+    public async Task<IActionResult> CreateSuperAdmin([FromBody] CreateSuperAdminAccountRequest req, CancellationToken ct)
+    {
+        var username = req.Username.Trim();
+        var lower = username.ToLowerInvariant();
+        if (await _db.SuperAdminAccounts.AnyAsync(a => a.Username.ToLower() == lower, ct))
+            return Conflict(new { message = "اسم المستخدم الإداري مستخدم مسبقاً" });
+
+        var strength = _passwords.ValidatePasswordStrength(req.Password);
+        if (!strength.IsValid)
+            return BadRequest(new { message = strength.ErrorMessageAr });
+
+        var admin = new SuperAdminAccount
+        {
+            Username = username,
+            FullName = req.FullName.Trim(),
+            Email = string.IsNullOrWhiteSpace(req.Email) ? null : req.Email.Trim(),
+            PasswordHash = _passwords.HashPassword(req.Password),
+            IsActive = true,
+            MustChangePassword = true,
+            CreatedAt = _timeProvider.UtcNow
+        };
+
+        _db.SuperAdminAccounts.Add(admin);
+        await _db.SaveChangesAsync(ct);
+
+        await _audit.LogHttpActorAsync("SuperAdminCreated", "SuperAdminAccount", admin.Id.ToString(), "Success", null, new { admin.Username }, ct);
+        return Ok(new
+        {
+            admin.Id,
+            admin.Username,
+            admin.FullName,
+            admin.Email,
+            admin.IsActive,
+            admin.MustChangePassword,
+            admin.CreatedAt
+        });
+    }
+
+    [HttpPatch("admins/{id:int}/status")]
+    public async Task<IActionResult> ToggleSuperAdminStatus(
+        int id,
+        [FromBody] ToggleSuperAdminStatusRequest? req,
+        CancellationToken ct)
+    {
+        var target = await _db.SuperAdminAccounts.FirstOrDefaultAsync(a => a.Id == id, ct);
+        if (target == null)
+            return NotFound(new { message = "الحساب الإداري غير موجود" });
+
+        var currentAdminId = User.GetActorNumericId();
+        var nextState = req?.IsActive ?? !target.IsActive;
+        if (currentAdminId.HasValue && currentAdminId.Value == target.Id && !nextState)
+            return BadRequest(new { message = "لا يمكنك تعطيل حسابك الإداري أثناء تسجيل الدخول" });
+
+        target.IsActive = nextState;
+        await _db.SaveChangesAsync(ct);
+
+        if (!target.IsActive)
+            await _tokens.RevokeAllSessionsForActorAsync(SecurityActorTypes.SuperAdmin, target.Id, "SuperAdminDisabled", ct: ct);
+
+        await _audit.LogHttpActorAsync("SuperAdminStatusChanged", "SuperAdminAccount", target.Id.ToString(), "Success", null, new { target.IsActive }, ct);
+        return Ok(new { target.Id, target.Username, target.IsActive });
+    }
+
+    [HttpPost("sessions/{sessionId:guid}/revoke")]
+    public async Task<IActionResult> AdminRevokeSession(Guid sessionId, CancellationToken ct)
+    {
+        var adminId = User.GetActorNumericId() ?? 0;
+        var ok = await _tokens.RevokeSessionByIdAsync(sessionId, SecurityActorTypes.SuperAdmin, adminId, "RevokedBySuperAdmin", isSuperAdminOverride: true, ct: ct);
+        if (!ok)
+            return NotFound(new { message = "الجلسة غير موجودة" });
+
+        return Ok(new { message = "تم إبطال الجلسة إدارياً", sessionId });
+    }
+
+    [HttpPost("clinic-users/{userId:int}/revoke-sessions")]
+    public async Task<IActionResult> AdminRevokeClinicUserSessions(int userId, CancellationToken ct)
+    {
+        var count = await _tokens.RevokeAllSessionsForActorAsync(SecurityActorTypes.ClinicUser, userId, "RevokedBySuperAdmin", ct: ct);
+        await _audit.LogHttpActorAsync("AdminRevokedUserSessions", "ClinicUser", userId.ToString(), "Success", null, new { revokedCount = count }, ct);
+        return Ok(new { message = "تم إبطال جلسات المستخدم بنجاح", userId, revokedCount = count });
+    }
+
+    [HttpGet("audit-logs")]
+    public async Task<IActionResult> GetAuditLogs(
+        [FromQuery] string? action,
+        [FromQuery] string? actorType,
+        [FromQuery] int? clinicId,
+        [FromQuery] string? result,
+        [FromQuery] DateTime? fromUtc,
+        [FromQuery] DateTime? toUtc,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 50,
+        CancellationToken ct = default)
+    {
+        var query = _db.AuditLogs.AsNoTracking().AsQueryable();
+
+        if (!string.IsNullOrWhiteSpace(action))
+            query = query.Where(l => l.Action.Contains(action.Trim()));
+        if (!string.IsNullOrWhiteSpace(actorType))
+            query = query.Where(l => l.ActorType == actorType.Trim());
+        if (clinicId.HasValue)
+            query = query.Where(l => l.ClinicId == clinicId.Value);
+        if (!string.IsNullOrWhiteSpace(result))
+            query = query.Where(l => l.Result == result.Trim());
+        if (fromUtc.HasValue)
+            query = query.Where(l => l.TimestampUtc >= fromUtc.Value);
+        if (toUtc.HasValue)
+            query = query.Where(l => l.TimestampUtc <= toUtc.Value);
+
+        var totalCount = await query.CountAsync(ct);
+        var safePage = Math.Max(1, page);
+        var safeSize = Math.Clamp(pageSize, 1, 200);
+
+        var items = await query
+            .OrderByDescending(l => l.Id)
+            .Skip((safePage - 1) * safeSize)
+            .Take(safeSize)
+            .ToListAsync(ct);
+
+        return Ok(new { totalCount, page = safePage, pageSize = safeSize, items });
+    }
+
+    [HttpGet("outbox")]
+    public async Task<IActionResult> GetOutboxMessages(
+        [FromQuery] OutboxStatus? status,
+        [FromQuery] string? eventType,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 50,
+        CancellationToken ct = default)
+    {
+        var query = _db.OutboxMessages.AsNoTracking().AsQueryable();
+        if (status.HasValue)
+            query = query.Where(m => m.Status == status.Value);
+        if (!string.IsNullOrWhiteSpace(eventType))
+            query = query.Where(m => m.EventType == eventType.Trim());
+
+        var totalCount = await query.CountAsync(ct);
+        var safePage = Math.Max(1, page);
+        var safeSize = Math.Clamp(pageSize, 1, 200);
+
+        var items = await query
+            .OrderByDescending(m => m.Id)
+            .Skip((safePage - 1) * safeSize)
+            .Take(safeSize)
+            .Select(m => new
+            {
+                m.Id,
+                m.EventType,
+                status = m.Status.ToString(),
+                statusCode = (int)m.Status,
+                m.RetryCount,
+                m.CreatedAt,
+                m.ProcessedAt,
+                m.NextRetryAt,
+                m.LastError,
+                m.CorrelationId,
+                m.IdempotencyKey
+            })
+            .ToListAsync(ct);
+
+        var metrics = _outbox != null ? await _outbox.GetMetricsAsync(ct) : null;
+        return Ok(new { totalCount, page = safePage, pageSize = safeSize, metrics, items });
+    }
+
+    [HttpPost("outbox/{id:long}/retry")]
+    public async Task<IActionResult> RetryOutboxMessage(long id, CancellationToken ct)
+    {
+        if (_outbox == null)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "خدمة Outbox غير مفعلة" });
+
+        var ok = await _outbox.RetryMessageAsync(id, ct);
+        if (!ok)
+            return NotFound(new { message = "رسالة Outbox غير موجودة" });
+
+        await _audit.LogHttpActorAsync("OutboxMessageRetryQueued", "OutboxMessage", id.ToString(), "Success", null, null, ct);
+        return Ok(new { message = "تمت جدولة إعادة معالجة الرسالة", id });
+    }
+
+    [HttpGet("notifications/providers")]
+    public IActionResult GetNotificationProvidersStatus()
+    {
+        var providers = _notificationChannels?.GetProvidersStatus() ?? Array.Empty<NotificationProviderStatusDto>();
+        return Ok(new { providers });
     }
 }
