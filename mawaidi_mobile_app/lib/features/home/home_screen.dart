@@ -235,14 +235,27 @@ class _HomeScreenState extends State<HomeScreen> {
                             ),
                             if (s.unreadNotificationsCount > 0)
                               Positioned(
-                                right: 8,
-                                top: 8,
+                                right: 2,
+                                top: 2,
                                 child: Container(
-                                  width: 9,
-                                  height: 9,
-                                  decoration: const BoxDecoration(
-                                    color: Color(0xFFEF4444),
-                                    shape: BoxShape.circle,
+                                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                  constraints: const BoxConstraints(minWidth: 17, minHeight: 17),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFEF4444),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(color: Colors.white, width: 1.5),
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Text(
+                                    s.unreadNotificationsCount > 9
+                                        ? '9+'
+                                        : '${s.unreadNotificationsCount}',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w800,
+                                      height: 1.1,
+                                    ),
                                   ),
                                 ),
                               ),

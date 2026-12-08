@@ -38,9 +38,11 @@ public class PatientNotificationService : IPatientNotificationService
         if (string.IsNullOrWhiteSpace(patientPhone))
             return;
 
+        var normalized = PhoneNormalizer.NormalizeJordanPhone(patientPhone);
+
         _db.PatientNotifications.Add(new PatientNotification
         {
-            PatientPhone = patientPhone.Trim(),
+            PatientPhone = normalized,
             AppointmentId = appointmentId,
             BookingReference = bookingReference,
             Type = type,

@@ -410,11 +410,11 @@ public class PatientBookingController : ControllerBase
         [FromQuery] string? phone,
         CancellationToken ct)
     {
-        var callerPhone = User.GetPatientPhone();
+        var callerPhone = PhoneNormalizer.NormalizeJordanPhone(User.GetPatientPhone());
         if (string.IsNullOrWhiteSpace(callerPhone))
             return Unauthorized();
 
-        var requested = string.IsNullOrWhiteSpace(phone) ? callerPhone : phone.Trim();
+        var requested = string.IsNullOrWhiteSpace(phone) ? callerPhone : PhoneNormalizer.NormalizeJordanPhone(phone);
         if (!string.Equals(requested, callerPhone, StringComparison.Ordinal))
         {
             if (_audit != null)

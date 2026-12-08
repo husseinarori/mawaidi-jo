@@ -39,16 +39,7 @@ public class PatientAuthAndPortalController : ControllerBase
     }
 
     private static string NormalizeJordanPhone(string raw)
-    {
-        var p = Regex.Replace((raw ?? "").Trim(), @"[\s\-()]", "");
-        if (p.StartsWith("+962"))
-            p = "0" + p[4..];
-        else if (p.StartsWith("00962"))
-            p = "0" + p[5..];
-        else if (p.StartsWith("962") && p.Length >= 12)
-            p = "0" + p[3..];
-        return p;
-    }
+        => PhoneNormalizer.NormalizeJordanPhone(raw);
 
     private static bool IsValidJordanPhone(string phone) =>
         Regex.IsMatch(phone, @"^07[789]\d{7}$");
@@ -448,5 +439,55 @@ public class PatientAuthAndPortalController : ControllerBase
             await _db.SaveChangesAsync(ct);
 
         return Ok(new { updated = unread.Count });
+    }
+
+    [HttpPost("device-token")]
+    [Authorize(Policy = MawaidiPolicies.PatientOnly)]
+    public async Task<IActionResult> RegisterDeviceToken([FromBody] RegisterDeviceTokenRequest req, CancellationToken ct)
+    {
+        var id = GetPatientId();
+        if (id == null) return Unauthorized();
+
+        var acc = await _db.PatientAccounts.FirstOrDefaultAsync(p => p.Id == id.Value && p.IsActive, ct);
+        if (acc == null) return NotFound();
+
+        acc.FcmDeviceToken = string.IsNullOrWhiteSpace(req.DeviceToken) ? null : req.DeviceToken.Trim();
+        acc.UpdatedAt = _timeProvider.UtcNow;
+        await _db.SaveChangesAsync(ct);
+
+        return Ok(new { registered = acc.FcmDeviceToken != null });
+    }
+
+    [HttpPost("account/delete")]
+    [Authorize(Policy = MawaidiPolicies.PatientOnly)]
+    public async Task<IActionResult> DeleteAccount([FromBody] DeletePatientAccountRequest req, CancellationToken ct)
+    {
+        var id = GetPatientId();
+        if (id == null) return Unauthorized();
+
+        var acc = await _db.PatientAccounts.FirstOrDefaultAsync(p => p.Id == id.Value, ct);
+        if (acc == null || !acc.IsActive) return NotFound(new { message = "الحساب غير موجود أو موقوف بالفعل" });
+
+        if (!_passwords.VerifyAndNeedsRehash(req.CurrentPassword, acc.PasswordHash, out _))
+            return Unauthorized(new { message = "كلمة المرور الحالية غير صحيحة" });
+
+        var utcNow = _timeProvider.UtcNow;
+        acc.IsActive = false;
+        acc.Email = null;
+        acc.FcmDeviceToken = null;
+        acc.NotificationsEnabled = false;
+        acc.UpdatedAt = utcNow;
+        await _db.SaveChangesAsync(ct);
+
+        await _tokens.RevokeAllSessionsForActorAsync(SecurityActorTypes.Patient, acc.Id, "PatientRequestedAccountDeletion", ct: ct);
+        await _audit.LogHttpActorAsync(
+            "PatientAccountDeleted",
+            "PatientAccount",
+            acc.Id.ToString(),
+            "Success",
+            details: new { reason = string.IsNullOrWhiteSpace(req.Reason) ? "UserRequested" : req.Reason.Trim() },
+            ct: ct);
+
+        return Ok(new { message = "تم حذف الحساب وإبطال جميع الجلسات بنجاح" });
     }
 }

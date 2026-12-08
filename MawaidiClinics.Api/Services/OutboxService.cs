@@ -347,7 +347,8 @@ INNER JOIN cte ON o.Id = cte.Id;";
                     PreferredLanguage: patientAccount?.PreferredLanguage ?? "ar",
                     AppointmentDate: payload.AppointmentDate,
                     StartTime: payload.StartTime,
-                    Status: appt.Status.ToString());
+                    Status: appt.Status.ToString(),
+                    DeviceToken: patientAccount?.FcmDeviceToken);
 
                 await _channelRouter.DispatchAsync(channelMsg, ct);
             }

@@ -259,4 +259,55 @@ class MawaidiRepository {
 
   Future<void> deleteReview(int reviewId) =>
       api.delete('/reviews/$reviewId', auth: true);
+
+  Future<void> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    await api.post(
+      '/auth/change-password',
+      auth: true,
+      body: {
+        'currentPassword': currentPassword,
+        'newPassword': newPassword,
+      },
+    );
+  }
+
+  Future<List<PatientSessionItem>> getSessions() async {
+    final data = await api.get('/auth/sessions', auth: true);
+    if (data is! List) return const [];
+    return data
+        .whereType<Map<String, dynamic>>()
+        .map(PatientSessionItem.fromJson)
+        .toList();
+  }
+
+  Future<void> revokeSession(String sessionId) =>
+      api.delete('/auth/sessions/$sessionId', auth: true);
+
+  Future<void> logoutAllSessions() =>
+      api.post('/auth/logout-all', auth: true, body: const {});
+
+  Future<void> registerDeviceToken(String deviceToken) async {
+    await api.post(
+      '/patient/device-token',
+      auth: true,
+      body: {'deviceToken': deviceToken},
+    );
+  }
+
+  Future<void> deleteAccount({
+    required String currentPassword,
+    String? reason,
+  }) async {
+    await api.post(
+      '/patient/account/delete',
+      auth: true,
+      body: {
+        'currentPassword': currentPassword,
+        if (reason != null && reason.trim().isNotEmpty) 'reason': reason.trim(),
+      },
+    );
+  }
 }

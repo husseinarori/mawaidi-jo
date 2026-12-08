@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/l10n/app_strings.dart';
@@ -26,28 +27,55 @@ class _AppointmentDetailsScreenState extends State<AppointmentDetailsScreen> {
   AppointmentDetailsModel? _details;
   bool _loading = true;
   String? _error;
+  StreamSubscription<List<AppointmentItem>>? _liveSub;
+  String? _lastObservedSignature;
 
   @override
   void initState() {
     super.initState();
     _load();
+    _liveSub = widget.appState.appointmentsStream.listen((items) {
+      for (final a in items) {
+        if (a.bookingReference == widget.bookingReference) {
+          final sig =
+              '${a.status}|${a.appointmentDate}|${a.startTime}|${a.proposedDate ?? ''}|${a.proposedStartTime ?? ''}';
+          if (_lastObservedSignature != null && _lastObservedSignature != sig) {
+            _lastObservedSignature = sig;
+            _load(silent: true);
+          } else {
+            _lastObservedSignature ??= sig;
+          }
+          break;
+        }
+      }
+    });
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  @override
+  void dispose() {
+    _liveSub?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load({bool silent = false}) async {
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       final d = await widget.appState.repo.getAppointmentDetails(widget.bookingReference);
       if (mounted) {
+        _lastObservedSignature =
+            '${d.status}|${d.appointmentDate}|${d.startTime}|${d.proposedDate ?? ''}|${d.proposedStartTime ?? ''}';
         setState(() {
           _details = d;
           _loading = false;
         });
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && !silent) {
         setState(() {
           _error = e.toString();
           _loading = false;
@@ -246,16 +274,28 @@ class _AppointmentDetailsScreenState extends State<AppointmentDetailsScreen> {
                         if (_details!.clinicPhone.isNotEmpty)
                           Expanded(
                             child: OutlinedButton.icon(
-                              onPressed: () {
-                                Clipboard.setData(ClipboardData(text: _details!.clinicPhone));
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text(AppStrings.tr(lang, 'تم نسخ رقم العيادة', 'Clinic phone copied'))),
-                                );
-                              },
-                              icon: const Icon(Icons.phone_outlined, size: 18),
-                              label: Text(AppStrings.tr(lang, 'نسخ هاتف العيادة', 'Copy Clinic Phone')),
+                              onPressed: () => ExternalActions.callPhone(
+                                context,
+                                _details!.clinicPhone,
+                                lang: lang,
+                              ),
+                              icon: const Icon(Icons.phone_in_talk_outlined, size: 18),
+                              label: Text(AppStrings.tr(lang, 'اتصال بالعيادة', 'Call Clinic')),
                             ),
                           ),
+                        if (_details!.clinicPhone.isNotEmpty) ...[
+                          const SizedBox(width: 6),
+                          IconButton.outlined(
+                            tooltip: AppStrings.tr(lang, 'نسخ الرقم', 'Copy Number'),
+                            onPressed: () {
+                              Clipboard.setData(ClipboardData(text: _details!.clinicPhone));
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(AppStrings.tr(lang, 'تم نسخ رقم العيادة', 'Clinic phone copied'))),
+                              );
+                            },
+                            icon: const Icon(Icons.copy_rounded, size: 18),
+                          ),
+                        ],
                         const SizedBox(width: 8),
                         Expanded(
                           child: OutlinedButton.icon(

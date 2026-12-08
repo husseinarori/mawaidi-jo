@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>بوابة العيادة — مواعيدي الأردن</title>
-  <link rel="stylesheet" href="/css/mawaidi-ds.css?v=20261204d" />
+  <link rel="stylesheet" href="/css/mawaidi-ds.css?v=20261207a" />
 </head>
 <body>
   <!-- ======================================================================
@@ -47,8 +47,13 @@
         </div>
       </div>
 
-      <div style="font-size:12.5px;color:#94a3b8;">
-        Mawaidi JO &bull; Jordan Healthcare Scheduling Platform
+      <div style="font-size:12.5px;color:#94a3b8;display:flex;flex-direction:column;gap:6px;">
+        <div>Mawaidi JO &bull; Jordan Healthcare Scheduling Platform</div>
+        <div class="mwd-legal-links" style="justify-content:flex-start;">
+          <button type="button" class="mwd-legal-link-btn" onclick="openLegalModal('terms')">شروط الاستخدام</button>
+          <span>&bull;</span>
+          <button type="button" class="mwd-legal-link-btn" onclick="openLegalModal('privacy')">الخصوصية وحماية البيانات</button>
+        </div>
       </div>
     </aside>
 
@@ -184,6 +189,11 @@
       </nav>
 
       <div class="mwd-sidebar-footer">
+        <div class="mwd-legal-links" style="padding:2px 4px 4px;">
+          <button type="button" class="mwd-legal-link-btn" onclick="openLegalModal('terms')">شروط الاستخدام</button>
+          <span>&bull;</span>
+          <button type="button" class="mwd-legal-link-btn" onclick="openLegalModal('privacy')">الخصوصية وحماية البيانات</button>
+        </div>
         <button type="button" class="mwd-nav-item" style="color:#fda4af;" onclick="logout()">
           <span class="mwd-nav-item-main">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
@@ -1049,7 +1059,22 @@
     </div>
   </div>
 
-  <script src="/js/mawaidi-ui.js?v=20261204d"></script>
-  <script src="/js/clinic-portal-app.js?v=20261204d"></script>
+  <div id="legalModal" class="mwd-modal-backdrop" onclick="if(event.target===this) closeLegalModal();">
+    <div class="mwd-modal mwd-modal-lg">
+      <div class="mwd-modal-header">
+        <h3 id="legalModalTitle" class="mwd-modal-title">شروط الاستخدام</h3>
+        <button type="button" class="mwd-btn mwd-btn-ghost mwd-btn-icon" onclick="closeLegalModal()">&times;</button>
+      </div>
+      <div class="mwd-modal-body">
+        <div id="legalModalBody" class="mwd-legal-body"></div>
+      </div>
+      <div class="mwd-modal-footer">
+        <button type="button" class="mwd-btn mwd-btn-primary" onclick="closeLegalModal()">إغلاق</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/js/mawaidi-ui.js?v=20261207a"></script>
+  <script src="/js/clinic-portal-app.js?v=20261207a"></script>
 </body>
 </html>

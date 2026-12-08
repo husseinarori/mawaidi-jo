@@ -1,18 +1,27 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../data/models/patient_models.dart';
 import '../data/repositories/mawaidi_repository.dart';
 import '../data/services/api_client.dart';
+import '../data/services/local_notification_service.dart';
 import '../data/services/session_service.dart';
 
 class AppState extends ChangeNotifier {
   final SessionService session;
   late final ApiClient apiClient;
   late final MawaidiRepository repo;
+  late final LocalNotificationService localNotifications;
   Future<bool>? _refreshFuture;
 
-  AppState({SessionService? sessionService, http.Client? httpClient})
-      : session = sessionService ?? SessionService() {
+  AppState({
+    SessionService? sessionService,
+    http.Client? httpClient,
+    LocalNotificationService? notificationService,
+    Duration? liveSyncInterval,
+  }) : session = sessionService ?? SessionService(),
+       syncInterval = liveSyncInterval ?? const Duration(seconds: 12) {
+    localNotifications = notificationService ?? LocalNotificationService();
     apiClient = ApiClient(
       tokenProvider: () => _token ?? '',
       langProvider: () => _lang,
@@ -22,6 +31,18 @@ class AppState extends ChangeNotifier {
     );
     repo = MawaidiRepository(apiClient);
   }
+
+  final Duration syncInterval;
+  final StreamController<List<AppointmentItem>> _appointmentsStreamController =
+      StreamController<List<AppointmentItem>>.broadcast();
+  Timer? _syncTimer;
+  bool _syncInFlight = false;
+  bool _disposed = false;
+  bool _hasBaselineAppointments = false;
+  final Map<String, String> _knownAppointmentSignatures = {};
+  bool _hasBaselineNotifications = false;
+  final Set<int> _seenNotificationIds = {};
+  final Map<String, DateTime> _recentAlertTimestamps = {};
 
   bool _initialized = false;
   bool _onboardingSeen = false;
@@ -83,8 +104,11 @@ class AppState extends ChangeNotifier {
 
   ClinicDetails? cachedClinicDetails(int clinicId) => _clinicDetailsCache[clinicId];
   List<AppointmentItem> get myAppointments => _myAppointments;
+  Stream<List<AppointmentItem>> get appointmentsStream =>
+      _appointmentsStreamController.stream;
   List<PatientNotificationItem> get notifications => _notifications;
   int get unreadNotificationsCount => _notifications.where((n) => !n.isRead).length;
+  bool get isLiveSyncActive => _syncTimer != null && _syncTimer!.isActive;
   bool get loadingHome => _loadingHome;
   String? get homeError => _homeError;
 
@@ -109,6 +133,7 @@ class AppState extends ChangeNotifier {
     _refreshToken = await session.getRefreshToken();
     _favoriteIds = await session.getLocalFavoriteIds();
     _favoriteDoctorIds = await session.getLocalFavoriteDoctorIds();
+    await localNotifications.init();
 
     if (isAuthenticated) {
       try {
@@ -161,8 +186,162 @@ class AppState extends ChangeNotifier {
     _profile = null;
     _notifications = const [];
     _myAppointments = const [];
+    _resetSyncBaselines();
     await session.clearAuth();
+    if (!_appointmentsStreamController.isClosed) {
+      _appointmentsStreamController.add(_myAppointments);
+    }
     notifyListeners();
+  }
+
+  void _resetSyncBaselines() {
+    _hasBaselineAppointments = false;
+    _knownAppointmentSignatures.clear();
+    _hasBaselineNotifications = false;
+    _seenNotificationIds.clear();
+    _recentAlertTimestamps.clear();
+  }
+
+  void startLiveSync({bool triggerImmediate = true}) {
+    if (_disposed) return;
+    _syncTimer?.cancel();
+    _syncTimer = Timer.periodic(syncInterval, (_) {
+      syncNow();
+    });
+    if (triggerImmediate && _initialized && isAuthenticated) {
+      syncNow();
+    }
+  }
+
+  void stopLiveSync() {
+    _syncTimer?.cancel();
+    _syncTimer = null;
+  }
+
+  Future<void> syncNow({bool notifyOnChanges = true}) async {
+    if (_disposed || _syncInFlight || !isAuthenticated) return;
+    _syncInFlight = true;
+    try {
+      await Future.wait([
+        refreshAppointments(notifyTransitions: notifyOnChanges),
+        refreshNotifications(notifyNew: notifyOnChanges),
+      ]);
+    } finally {
+      _syncInFlight = false;
+    }
+  }
+
+  bool _shouldThrottleAlert(String dedupKey) {
+    final now = DateTime.now();
+    _recentAlertTimestamps.removeWhere((_, ts) => now.difference(ts).inSeconds > 20);
+    final prev = _recentAlertTimestamps[dedupKey];
+    if (prev != null && now.difference(prev).inSeconds < 12) {
+      return true;
+    }
+    _recentAlertTimestamps[dedupKey] = now;
+    return false;
+  }
+
+  String _statusName(int status) {
+    switch (status) {
+      case 0:
+        return 'pending';
+      case 1:
+        return 'confirmed';
+      case 2:
+        return 'rescheduled';
+      case 3:
+        return 'completed';
+      case 4:
+      case 5:
+        return 'cancelled';
+      case 6:
+        return 'noshow';
+      case 7:
+        return 'rejected';
+      case 8:
+        return 'rescheduleproposed';
+      default:
+        return 'updated';
+    }
+  }
+
+  ({String title, String body, String eventType}) _buildTransitionAlert(
+    AppointmentItem appt,
+    int previousStatus,
+  ) {
+    final isEn = _lang == 'en';
+    final clinic = appt.clinicNameAr;
+    final slotTime = appt.startTime.length >= 5 ? appt.startTime.substring(0, 5) : appt.startTime;
+    final slot = '${appt.appointmentDate} $slotTime';
+
+    if (appt.status == 1) {
+      return (
+        title: isEn ? 'Appointment Confirmed' : 'تم تأكيد موعدك',
+        body: isEn
+            ? '$clinic confirmed your appointment on $slot.'
+            : 'قامت $clinic بتأكيد موعدك بتاريخ $slot.',
+        eventType: 'BookingConfirmed',
+      );
+    }
+    if (appt.status == 8) {
+      final rawPropTime = appt.proposedStartTime ?? '';
+      final propTime = rawPropTime.length >= 5 ? rawPropTime.substring(0, 5) : rawPropTime;
+      final proposed = appt.proposedDate != null && propTime.isNotEmpty
+          ? '${appt.proposedDate} $propTime'
+          : slot;
+      return (
+        title: isEn ? 'New Time Proposed' : 'اقتراح موعد بديل',
+        body: isEn
+            ? '$clinic proposed a new time: $proposed.'
+            : 'اقترحت $clinic موعداً بديلاً: $proposed.',
+        eventType: 'RescheduleProposed',
+      );
+    }
+    if (appt.status == 2) {
+      return (
+        title: isEn ? 'Appointment Rescheduled' : 'تم تعديل موعدك',
+        body: isEn
+            ? '$clinic updated your appointment to $slot.'
+            : 'تم تعديل موعدك في $clinic إلى $slot.',
+        eventType: 'BookingRescheduled',
+      );
+    }
+    if (appt.status == 4 || appt.status == 5) {
+      return (
+        title: isEn ? 'Appointment Cancelled' : 'تم إلغاء الموعد',
+        body: isEn
+            ? 'Your appointment at $clinic ($slot) was cancelled.'
+            : 'تم إلغاء موعدك في $clinic ($slot).',
+        eventType: 'BookingCancelled',
+      );
+    }
+    if (appt.status == 7) {
+      return (
+        title: isEn ? 'Appointment Declined' : 'تعذر قبول الموعد',
+        body: isEn
+            ? '$clinic declined the booking request for $slot.'
+            : 'لم تتمكن $clinic من قبول طلب الموعد ($slot).',
+        eventType: 'BookingRejected',
+      );
+    }
+    if (appt.status == 3) {
+      return (
+        title: isEn ? 'Visit Completed' : 'تم إتمام الزيارة',
+        body: isEn
+            ? 'Thank you for visiting $clinic.'
+            : 'نتمنى لك دوام الصحة بعد زيارتك لـ $clinic.',
+        eventType: 'BookingCompleted',
+      );
+    }
+    final statusText = appt.statusLabelAr.isNotEmpty ? appt.statusLabelAr : _statusName(appt.status);
+    return (
+      title: isEn ? 'Appointment Updated' : 'تحديث على الموعد',
+      body: isEn
+          ? 'Your appointment at $clinic ($slot) status changed to $statusText.'
+          : 'تغيّرت حالة موعدك في $clinic ($slot) إلى $statusText.',
+      eventType: 'BookingUpdated',
+    );
   }
 
   Future<void> completeOnboarding() async {
@@ -262,21 +441,64 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> refreshAppointments({String? phoneOverride}) async {
+  Future<void> refreshAppointments({
+    String? phoneOverride,
+    bool notifyTransitions = true,
+  }) async {
     if (!isAuthenticated) {
       _myAppointments = const [];
+      if (!_appointmentsStreamController.isClosed) {
+        _appointmentsStreamController.add(_myAppointments);
+      }
       notifyListeners();
       return;
     }
     final targetPhone = (phoneOverride ?? savedPhone).trim();
     if (targetPhone.isEmpty) {
       _myAppointments = const [];
+      if (!_appointmentsStreamController.isClosed) {
+        _appointmentsStreamController.add(_myAppointments);
+      }
       notifyListeners();
       return;
     }
     try {
-      _myAppointments = await repo.getAppointmentsByPhone(targetPhone);
-      notifyListeners();
+      final fetched = await repo.getAppointmentsByPhone(targetPhone);
+      if (_hasBaselineAppointments && notifyTransitions && notificationsEnabled) {
+        for (final appt in fetched) {
+          final nextSig =
+              '${appt.status}|${appt.appointmentDate}|${appt.startTime}|${appt.proposedDate ?? ''}|${appt.proposedStartTime ?? ''}';
+          final prevSig = _knownAppointmentSignatures[appt.bookingReference];
+          if (prevSig != null && prevSig != nextSig) {
+            final prevStatus = int.tryParse(prevSig.split('|').first) ?? appt.status;
+            final dedupKey = '${appt.bookingReference}:${_statusName(appt.status)}';
+            if (!_shouldThrottleAlert(dedupKey)) {
+              final alert = _buildTransitionAlert(appt, prevStatus);
+              await localNotifications.showAppointmentUpdate(
+                id: appt.id * 100 + appt.status.abs() % 97,
+                title: alert.title,
+                body: alert.body,
+                bookingReference: appt.bookingReference,
+                eventType: alert.eventType,
+              );
+            }
+          }
+        }
+      }
+
+      _knownAppointmentSignatures.clear();
+      for (final appt in fetched) {
+        _knownAppointmentSignatures[appt.bookingReference] =
+            '${appt.status}|${appt.appointmentDate}|${appt.startTime}|${appt.proposedDate ?? ''}|${appt.proposedStartTime ?? ''}';
+      }
+      _hasBaselineAppointments = true;
+      _myAppointments = fetched;
+      if (!_appointmentsStreamController.isClosed) {
+        _appointmentsStreamController.add(fetched);
+      }
+      if (!_disposed) {
+        notifyListeners();
+      }
     } catch (_) {}
   }
 
@@ -317,16 +539,54 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<void> refreshNotifications() async {
+  Future<void> refreshNotifications({bool notifyNew = true}) async {
     if (!isAuthenticated) {
       _notifications = const [];
+      _seenNotificationIds.clear();
+      _hasBaselineNotifications = false;
       notifyListeners();
       return;
     }
     try {
-      _notifications = await repo.getNotifications();
-      notifyListeners();
+      final fetched = await repo.getNotifications();
+      if (_hasBaselineNotifications && notifyNew && notificationsEnabled) {
+        for (final item in fetched) {
+          if (!item.isRead && !_seenNotificationIds.contains(item.id)) {
+            final ref = item.bookingReference ?? 'notif-${item.id}';
+            final mappedStatus = _statusFromEventType(item.type);
+            final dedupKey = '$ref:$mappedStatus';
+            if (!_shouldThrottleAlert(dedupKey)) {
+              await localNotifications.showAppointmentUpdate(
+                id: item.id,
+                title: item.title(_lang),
+                body: item.body(_lang),
+                bookingReference: item.bookingReference,
+                eventType: item.type,
+              );
+            }
+          }
+        }
+      }
+      _seenNotificationIds
+        ..clear()
+        ..addAll(fetched.map((n) => n.id));
+      _hasBaselineNotifications = true;
+      _notifications = fetched;
+      if (!_disposed) {
+        notifyListeners();
+      }
     } catch (_) {}
+  }
+
+  String _statusFromEventType(String eventType) {
+    final lower = eventType.toLowerCase();
+    if (lower.contains('confirm') || lower.contains('accept')) return 'confirmed';
+    if (lower.contains('propose')) return 'rescheduleproposed';
+    if (lower.contains('reschedul')) return 'rescheduled';
+    if (lower.contains('cancel')) return 'cancelled';
+    if (lower.contains('reject')) return 'rejected';
+    if (lower.contains('complet')) return 'completed';
+    return lower;
   }
 
   Future<void> markNotificationRead(int id) async {
@@ -346,8 +606,8 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> login({required String phone, required String password}) async {
+    _resetSyncBaselines();
     final res = await repo.loginPatient(phone: phone, password: password);
-    _token = res.token;
     _token = res.token;
     _refreshToken = res.refreshToken;
     _profile = res.profile;
@@ -360,7 +620,11 @@ class AppState extends ChangeNotifier {
     }
     await session.saveContact(name: _savedName, phone: _savedPhone, email: _savedEmail);
     notifyListeners();
-    await Future.wait([refreshAppointments(), refreshFavorites(), refreshNotifications()]);
+    await Future.wait([
+      refreshAppointments(notifyTransitions: false),
+      refreshFavorites(),
+      refreshNotifications(notifyNew: false),
+    ]);
   }
 
   Future<void> register({
@@ -369,6 +633,7 @@ class AppState extends ChangeNotifier {
     String? email,
     required String password,
   }) async {
+    _resetSyncBaselines();
     final res = await repo.registerPatient(
       fullName: fullName,
       phone: phone,
@@ -388,7 +653,11 @@ class AppState extends ChangeNotifier {
     }
     await session.saveContact(name: _savedName, phone: _savedPhone, email: _savedEmail);
     notifyListeners();
-    await Future.wait([refreshAppointments(), refreshFavorites(), refreshNotifications()]);
+    await Future.wait([
+      refreshAppointments(notifyTransitions: false),
+      refreshFavorites(),
+      refreshNotifications(notifyNew: false),
+    ]);
   }
 
   Future<void> saveGuestContact({required String name, required String phone}) async {
@@ -423,6 +692,53 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    await repo.changePassword(
+      currentPassword: currentPassword,
+      newPassword: newPassword,
+    );
+    final phone = savedPhone.trim();
+    if (phone.isNotEmpty) {
+      try {
+        await login(phone: phone, password: newPassword);
+        return;
+      } catch (_) {}
+    }
+    await _handleSessionExpired();
+  }
+
+  Future<List<PatientSessionItem>> getSessions() => repo.getSessions();
+
+  Future<void> revokeSession(String sessionId, {bool isCurrent = false}) async {
+    await repo.revokeSession(sessionId);
+    if (isCurrent) {
+      await _handleSessionExpired();
+    }
+  }
+
+  Future<void> logoutAllSessions() async {
+    if (isAuthenticated) {
+      try {
+        await repo.logoutAllSessions();
+      } catch (_) {}
+    }
+    await _handleSessionExpired();
+  }
+
+  Future<void> deleteAccount({
+    required String currentPassword,
+    String? reason,
+  }) async {
+    await repo.deleteAccount(
+      currentPassword: currentPassword,
+      reason: reason,
+    );
+    await _handleSessionExpired();
+  }
+
   Future<void> logout() async {
     if (isAuthenticated) {
       try {
@@ -430,5 +746,16 @@ class AppState extends ChangeNotifier {
       } catch (_) {}
     }
     await _handleSessionExpired();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    stopLiveSync();
+    if (!_appointmentsStreamController.isClosed) {
+      _appointmentsStreamController.close();
+    }
+    localNotifications.dispose();
+    super.dispose();
   }
 }

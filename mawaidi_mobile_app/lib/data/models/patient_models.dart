@@ -742,3 +742,42 @@ class ReviewsSummary {
     );
   }
 }
+
+class PatientSessionItem {
+  final String sessionId;
+  final String deviceInfo;
+  final String ipAddress;
+  final String status;
+  final String createdAtUtc;
+  final String lastUsedAtUtc;
+  final String expiresAtUtc;
+  final String revokedAtUtc;
+  final bool isCurrent;
+
+  const PatientSessionItem({
+    required this.sessionId,
+    required this.deviceInfo,
+    required this.ipAddress,
+    required this.status,
+    required this.createdAtUtc,
+    required this.lastUsedAtUtc,
+    required this.expiresAtUtc,
+    required this.revokedAtUtc,
+    required this.isCurrent,
+  });
+
+  bool get isActive => status.toLowerCase() == 'active';
+
+  factory PatientSessionItem.fromJson(Map<String, dynamic> json) =>
+      PatientSessionItem(
+        sessionId: JsonHelper.str(json, ['sessionId', 'SessionId', 'id', 'Id']),
+        deviceInfo: JsonHelper.str(json, ['deviceInfo', 'DeviceInfo']),
+        ipAddress: JsonHelper.str(json, ['ipAddress', 'IpAddress']),
+        status: JsonHelper.str(json, ['status', 'Status']),
+        createdAtUtc: JsonHelper.str(json, ['createdAtUtc', 'CreatedAtUtc']),
+        lastUsedAtUtc: JsonHelper.str(json, ['lastUsedAtUtc', 'LastUsedAtUtc']),
+        expiresAtUtc: JsonHelper.str(json, ['expiresAtUtc', 'ExpiresAtUtc']),
+        revokedAtUtc: JsonHelper.str(json, ['revokedAtUtc', 'RevokedAtUtc']),
+        isCurrent: JsonHelper.flag(json, ['isCurrent', 'IsCurrent', 'isCurrentSession']),
+      );
+}

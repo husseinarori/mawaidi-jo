@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/l10n/app_strings.dart';
+import '../../core/l10n/legal_texts.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/services/api_client.dart';
 import '../../state/app_state.dart';
@@ -235,6 +236,29 @@ class _PatientAuthScreenState extends State<PatientAuthScreen> {
                     child: Text(AppStrings.tr(lang, 'المتابعة كزائر', 'Continue as Guest')),
                   ),
                 ],
+                const SizedBox(height: 14),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 4,
+                  children: [
+                    TextButton(
+                      onPressed: () => showLegalDocumentDialog(context, isPrivacy: false, lang: lang),
+                      child: Text(
+                        AppStrings.tr(lang, 'شروط الاستخدام', 'Terms of Use'),
+                        style: const TextStyle(fontSize: 12.5),
+                      ),
+                    ),
+                    const Text('•', style: TextStyle(color: MwdColors.textMuted)),
+                    TextButton(
+                      onPressed: () => showLegalDocumentDialog(context, isPrivacy: true, lang: lang),
+                      child: Text(
+                        AppStrings.tr(lang, 'الخصوصية وحماية البيانات', 'Privacy Policy'),
+                        style: const TextStyle(fontSize: 12.5),
+                      ),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),

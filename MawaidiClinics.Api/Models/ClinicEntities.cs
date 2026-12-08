@@ -234,6 +234,8 @@ public class PatientAccount
     [MaxLength(10)]
     public string PreferredLanguage { get; set; } = "ar";
     public bool NotificationsEnabled { get; set; } = true;
+    [MaxLength(300)]
+    public string? FcmDeviceToken { get; set; }
     public bool IsActive { get; set; } = true;
     public int FailedLoginCount { get; set; }
     public DateTime? LockoutEndUtc { get; set; }

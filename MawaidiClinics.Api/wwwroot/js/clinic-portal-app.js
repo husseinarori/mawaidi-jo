@@ -28,6 +28,110 @@ const inFlightPortalActions = new Set();
 let apptPage = 1;
 const APPT_PAGE_SIZE = 10;
 
+function formatTelUri(rawPhone) {
+  const cleaned = String(rawPhone || "").replace(/[^\d+]/g, "").trim();
+  return cleaned ? `tel:${cleaned}` : "";
+}
+
+function copyPhoneNumber(rawPhone) {
+  const val = String(rawPhone || "").trim();
+  if (!val) return;
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(val).then(() => {
+      MawaidiUI.toast(MawaidiUI.getLang() === "en" ? "Phone copied" : "تم نسخ رقم الهاتف", "ok");
+    }).catch(() => {});
+  }
+}
+
+function renderPhoneLinkHtml(rawPhone, extraStyle = "") {
+  const display = MawaidiUI.escapeHtml(rawPhone || "");
+  const telHref = formatTelUri(rawPhone);
+  if (!telHref) return `<span class="mwd-num">${display || "—"}</span>`;
+  const callTitle = MawaidiUI.getLang() === "en" ? "Call patient" : "اتصال مباشر بالمريض";
+  const copyTitle = MawaidiUI.getLang() === "en" ? "Copy phone number" : "نسخ رقم الهاتف";
+  const safeJsArg = String(rawPhone || "").replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  return `
+    <span class="mwd-phone-wrap" style="${extraStyle}" onclick="event.stopPropagation()">
+      <a href="${MawaidiUI.escapeHtml(telHref)}" class="mwd-phone-link mwd-num" title="${MawaidiUI.escapeHtml(callTitle)}" onclick="event.stopPropagation()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+        <span>${display}</span>
+      </a>
+      <button type="button" class="mwd-copy-mini-btn" title="${MawaidiUI.escapeHtml(copyTitle)}" aria-label="${MawaidiUI.escapeHtml(copyTitle)}" onclick="event.stopPropagation(); copyPhoneNumber('${safeJsArg}')">
+        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+      </button>
+    </span>
+  `;
+}
+
+const MAWAIDI_LEGAL_TEXTS = {
+  termsTitle: "شروط الاستخدام (شروط والأحكام)",
+  privacyTitle: "الخصوصية وحماية البيانات",
+  termsBody: `أولاً: سياسة الاستخدام (شروط والأحكام) — تطبيق مواعيدي
+آخر تحديث: ديسمبر 2026
+مرحباً بك في تطبيق مواعيدي (Mawaidi). باستخدامك للتطبيق أو إنشاء حساب فيه، فإنك توافق على الالتزام بشروط وأحكام الاستخدام التالية:
+1. طبيعة الخدمة ونطاقها
+- مواعيدي هو منصة تقنية تعمل كوسيط لتنظيم وحجز المواعيد الطبية بين المرضى والعيادات والمراكز الطبية المعتمدة داخل المملكة الأردنية الهاشمية.
+- التطبيق لا يقدم استشارات أو تشخيصات أو خدمات طبية مباشرة، ولا يُعد بديلاً عن الرعاية الطبية الطارئة؛ في الحالات الطارئة يرجى التوجه فوراً إلى أقرب قسم طوارئ أو الاتصال بالدفاع المدني الأردني (911).
+2. التسجيل وأمان الحساب
+- يجب أن تكون البيانات المدخلة عند إنشاء الحساب (الاسم الكامل، رقم الهاتف الأردني، والبريد الإلكتروني إن وُجد) صحيحة ودقيقة ومحدّثة.
+- يتحمل المستخدم المسؤولية الكاملة عن الحفاظ على سرية كلمة المرور وبيانات الدخول الخاصة بحسابه، وعن جميع الأنشطة التي تتم من خلاله.
+- يحق لإدارة التطبيق إيقاف أو حظر أي حساب يثبت استخدامه لبيانات وهمية، أو إساءة استخدام نظام الحجز، أو تكرار الحجوزات الوهمية.
+3. قواعد حجز المواعيد وتعديلها وإلغاؤها
+- يخضع تأكيد الموعد لسياسة كل عيادة (سواء بالتأكيد التلقائي الفوري أو بعد مراجعة وموافقة إدارة العيادة).
+- يلتزم المريض بالحضور في الموعد المحدد، وفي حال تعذّر الحضور يجب إلغاء الموعد أو طلب تعديله عبر التطبيق قبل وقت كافٍ لإتاحة الفرصة لمرضى آخرين.
+- يحتفظ التطبيق والعيادات بحق اقتراح موعد بديل أو إلغاء الموعد في حال طرأ ظرف طارئ لدى الطبيب، مع إشعار المريض بذلك عبر التطبيق أو وسائل التواصل المسجلة.
+- تكرار التغيب عن المواعيد المؤكدة دون إلغاء مسبق (No-Show) قد يعرّض الحساب للقيود أو الحظر المؤقت أو الدائم لحماية انتظام عمل العيادات.
+4. حدود المسؤولية
+- البيانات المعروضة لكل عيادة (أوقات الدوام، التخصصات، العنوان، رسوم الكشفية إن وُجدت) تُدار وتُحدّث من قِبل إدارة العيادة المعنية.
+- لا يتحمل تطبيق مواعيدي أي مسؤولية قانونية أو طبية عن جودة الخدمات الطبية المقدمة داخل العيادات أو أي خلافات مالية أو طبية تنشأ بين المريض والعيادة.
+5. الملكية الفكرية
+- جميع حقوق الملكية الفكرية المتعلقة بتطبيق مواعيدي، بما في ذلك الاسم التجاري، الشعار، التصميم، البرمجيات، وقواعد البيانات، محفوظة ومملوكة لإدارة التطبيق، ويُحظر نسخها أو إعادة هندستها أو استغلالها دون إذن خطي مسبق.
+6. التعديلات والقانون الواجب التطبيق
+- يحق لإدارة التطبيق تحديث هذه الشروط من وقت لآخر، ويُعد استمرار استخدامك للتطبيق بعد التحديث موافقةً ضمنية على النسخة المعدّلة.
+- تخضع هذه الشروط وتُفسّر وفقاً للقوانين والأنظمة المعمول بها في المملكة الأردنية الهاشمية.`,
+  privacyBody: `ثانياً: سياسة الخصوصية — تطبيق مواعيدي
+آخر تحديث: ديسمبر 2026
+تلتزم إدارة تطبيق مواعيدي (Mawaidi) بحماية خصوصية مستخدميها وأمن بياناتهم الشخصية وفقاً لأفضل الممارسات الأمنية والتشريعات النافذة في المملكة الأردنية الهاشمية. توضح هذه السياسة كيفية جمع بياناتك واستخدامها وحمايتها.
+1. البيانات التي نجمعها
+عند استخدامك لتطبيق مواعيدي، قد نقوم بجمع البيانات التالية بالقدر اللازم لتقديم الخدمة فقط:
+- بيانات الحساب والهوية: الاسم الكامل، رقم الهاتف الأردني (077 / 078 / 079)، والبريد الإلكتروني (اختياري).
+- بيانات المواعيد: العيادة المختارة، التاريخ والوقت، حالة الحجز، وأي ملاحظات طبية أو إدارية يختار المريض إرفاقها للعيادة عند الحجز.
+- البيانات التقنية والأمنية: نوع الجهاز، نظام التشغيل، عنوان بروتوكول الإنترنت (IP)، وسجلات الجلسات الأمنية لمنع الاختراق والوصول غير المصرح به.
+2. كيفية استخدام البيانات
+نستخدم البيانات المجمعة للأغراض التالية حصراً:
+- إنشاء وإدارة حساب المريض وتوثيق الدخول الآمن.
+- إتمام حجوزات المواعيد الطبية ومشاركتها مع العيادة التي اختارها المريض فقط.
+- إرسال الإشعارات والتنبيهات المتعلقة بحالة الموعد (تأكيد، تعديل، إلغاء، أو تذكير قبل الموعد).
+- تحسين أداء التطبيق ومنع الاحتيال والحجوزات الوهمية.
+3. مشاركة البيانات مع أطراف ثالثة
+- نحن لا نبيع ولا نؤجر بياناتك الشخصية لأي جهة إعلانية أو تسويقية تحت أي ظرف.
+- تتم مشاركة بيانات الحجز الأساسية (الاسم، رقم الهاتف، تفاصيل الموعد وملاحظاته) فقط مع العيادة الطبية التي قمت بالحجز لديها لتمكينها من إدارة المعد واستقبالك.
+- قد نستخدم مزودي بنية تحتية تقنية موثوقين (مثل خدمات الاستضافة أو إرسال الإشعارات) ضمن ضوابط سرية وأمان صارمة.
+4. أمن البيانات وتخزينها
+- نطبّق معايير حماية متقدمة لحماية بياناتك، تشمل تشفير كلمات المرور باستخدام خوارزميات تشفير أحادية الاتجاه (BCrypt)، وتأمين جلسات الدخول برموز موثقة (JWT وRefresh Tokens)، وعزل بيانات كل عيادة عن الأخرى (Multi-Tenant Isolation)، وتسجيل عمليات التدقيق الأمني.
+- تُخزّن رموز الجلسات على هاتفك داخل مساحة التخزين الآمنة المشفرة (Secure Storage).
+5. حقوق المستخدم وحذف الحساب
+يحق لك في أي وقت:
+- الاطلاع على بياناتك الشخصية وتعديلها من خلال صفحة الملف الشخصي في التطبيق.
+- تغيير كلمة المرور وإبطال جميع الجلسات النشطة على الأجهزة الأخرى.
+- طلب حذف حسابك وبياناتك الشخصية المرتبطة به عبر إعدادات التطبيق أو التواصل مع فريق الدعم الفني، مع مراعاة الاحتفاظ بالسجلات الأساسية التي يتطلبها القانون أو توثيق المعاملات الطبية السابقة للعيادات.`
+};
+
+function openLegalModal(kind) {
+  const modal = document.getElementById("legalModal");
+  const titleEl = document.getElementById("legalModalTitle");
+  const bodyEl = document.getElementById("legalModalBody");
+  if (!modal || !titleEl || !bodyEl) return;
+  const isPrivacy = kind === "privacy";
+  titleEl.textContent = isPrivacy ? MAWAIDI_LEGAL_TEXTS.privacyTitle : MAWAIDI_LEGAL_TEXTS.termsTitle;
+  bodyEl.textContent = isPrivacy ? MAWAIDI_LEGAL_TEXTS.privacyBody : MAWAIDI_LEGAL_TEXTS.termsBody;
+  modal.classList.add("open");
+}
+
+function closeLegalModal() {
+  document.getElementById("legalModal")?.classList.remove("open");
+}
+
 // Calendar state — always anchored to Jordan (Asia/Amman) calendar date
 function formatLocalIso(d) {
   try {
@@ -880,7 +984,7 @@ function renderAppointments() {
       <td><button type="button" class="mwd-btn mwd-btn-ghost mwd-btn-sm mwd-num" style="padding:2px 6px;color:var(--mwd-primary);font-weight:800;" onclick="openDetailsDrawer(${Number(a.id)})">${MawaidiUI.escapeHtml(a.bookingReference)}</button></td>
       <td>
         <div style="font-weight:700;">${MawaidiUI.escapeHtml(a.patientName)}</div>
-        <div class="mwd-num" style="font-size:12px;color:var(--mwd-text-muted);">${MawaidiUI.escapeHtml(a.patientPhone)}</div>
+        <div style="margin-top:2px;">${renderPhoneLinkHtml(a.patientPhone, "font-size:12px;")}</div>
       </td>
       <td>${MawaidiUI.escapeHtml(a.doctorNameAr)}</td>
       <td>
@@ -974,7 +1078,7 @@ async function openDetailsDrawer(id, silentRefresh = false) {
         <div class="mwd-detail-box">
           <div class="mwd-detail-label">${MawaidiUI.escapeHtml(MawaidiUI.t("detailsPatientInfo"))}</div>
           <div class="mwd-detail-value">${MawaidiUI.escapeHtml(d.patientName)}</div>
-          <div class="mwd-num" style="font-size:12.5px;color:var(--mwd-text-secondary);margin-top:2px;">${MawaidiUI.escapeHtml(d.patientPhone)}</div>
+          <div style="margin-top:4px;">${renderPhoneLinkHtml(d.patientPhone, "font-size:12.5px;")}</div>
         </div>
         <div class="mwd-detail-box">
           <div class="mwd-detail-label">${MawaidiUI.escapeHtml(MawaidiUI.t("detailsDoctorService"))}</div>
@@ -1935,7 +2039,7 @@ function renderBlockedPatients() {
   }
   tbody.innerHTML = portalBlockedPatients.map(b => `
     <tr>
-      <td class="mwd-num"><strong>${MawaidiUI.escapeHtml(b.patientPhone)}</strong></td>
+      <td>${renderPhoneLinkHtml(b.patientPhone, "font-size:13px;")}</td>
       <td>${MawaidiUI.escapeHtml(b.reasonAr || "-")}</td>
       <td class="mwd-num">${MawaidiUI.escapeHtml(MawaidiUI.formatDateTimeIso(b.blockedAtUtc))}</td>
       <td>

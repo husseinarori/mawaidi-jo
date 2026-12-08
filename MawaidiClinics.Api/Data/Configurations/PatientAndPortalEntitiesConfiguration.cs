@@ -75,6 +75,7 @@ public class PatientAccountConfiguration : IEntityTypeConfiguration<PatientAccou
         builder.Property(p => p.PasswordHash).IsRequired().HasMaxLength(200);
         builder.Property(p => p.PreferredLanguage).IsRequired().HasMaxLength(10).HasDefaultValue("ar");
         builder.Property(p => p.NotificationsEnabled).HasDefaultValue(true);
+        builder.Property(p => p.FcmDeviceToken).HasMaxLength(300);
         builder.Property(p => p.IsActive).HasDefaultValue(true);
         builder.Property(p => p.FailedLoginCount).HasDefaultValue(0);
         builder.Property(p => p.LockoutEndUtc).HasColumnType("datetime2");

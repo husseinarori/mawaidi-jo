@@ -641,4 +641,97 @@ public class OutboxRemindersAndRegressionTests
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/admin/appointments")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/admin/audit-logs")).StatusCode);
     }
+
+    [Fact]
+    public async Task Phase5_PhoneNormalization_MatchesPatientNotification_OnClinicApproveAndComplete()
+    {
+        var clock = new MutableJordanClock();
+        var seed = await ResetAndSeedAsync(clock, autoApprove: false);
+
+        using var factory = new MawaidiPhase4Factory();
+        var client = factory.CreateClient();
+
+        // Patient uses registered 0791234567 account, but submits booking with +962791234567 international prefix
+        var patLoginRes = await client.PostAsJsonAsync("/api/v1/patient/auth/login", new { phone = "0791234567", password = "Patient@12345" });
+        patLoginRes.EnsureSuccessStatusCode();
+        var patAuth = await patLoginRes.Content.ReadFromJsonAsync<JsonElement>();
+        var patToken = patAuth.GetProperty("token").GetString()!;
+
+        var bookRes = await client.PostAsJsonAsync("/api/v1/appointments", new
+        {
+            clinicId = seed.ClinicId,
+            doctorId = seed.DoctorId,
+            patientName = "مريض التطبيع",
+            patientPhone = "+962791234567",
+            visitType = 1,
+            appointmentDate = seed.WorkingDate.ToString("yyyy-MM-dd"),
+            startTime = "10:00:00"
+        });
+        Assert.Equal(HttpStatusCode.Created, bookRes.StatusCode);
+        var bookBody = await bookRes.Content.ReadFromJsonAsync<JsonElement>();
+        var apptId = bookBody.GetProperty("id").GetInt32();
+        Assert.Equal("0791234567", bookBody.GetProperty("patientPhone").GetString());
+
+        // Clinic logs in, approves, checks in (if supported), and completes
+        var recLogin = await client.PostAsJsonAsync("/api/v1/portal/login", new { usernameOrEmail = "rec_p4", password = "Rec@12345" });
+        recLogin.EnsureSuccessStatusCode();
+        var recToken = (await recLogin.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString()!;
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", recToken);
+
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"/api/v1/portal/appointments/{apptId}/approve", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"/api/v1/portal/appointments/{apptId}/complete", null)).StatusCode);
+
+        // Patient fetches notifications and sees BookingConfirmed + BookingCompleted matched via normalized phone
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", patToken);
+        var notifsRes = await client.GetAsync("/api/v1/patient/notifications");
+        notifsRes.EnsureSuccessStatusCode();
+        var notifs = await notifsRes.Content.ReadFromJsonAsync<JsonElement>();
+        var eventTypes = notifs.EnumerateArray().Select(n => n.GetProperty("type").GetString()).ToList();
+
+        Assert.Contains("BookingAccepted", eventTypes);
+        Assert.Contains("BookingCompleted", eventTypes);
+    }
+
+    [Fact]
+    public async Task Phase5_PatientDeviceTokenAndAccountDeletion_RevokesSessionsAndDeactivatesAccount()
+    {
+        var clock = new MutableJordanClock();
+        await ResetAndSeedAsync(clock, autoApprove: false);
+
+        using var factory = new MawaidiPhase4Factory();
+        var client = factory.CreateClient();
+
+        // Register a disposable patient account for deletion test
+        var regRes = await client.PostAsJsonAsync("/api/v1/patient/auth/register", new
+        {
+            fullName = "حساب للحذف",
+            phone = "0799998877",
+            email = "delete.me@example.jo",
+            password = "Delete@12345",
+            preferredLanguage = "ar"
+        });
+        Assert.Equal(HttpStatusCode.OK, regRes.StatusCode);
+        var regBody = await regRes.Content.ReadFromJsonAsync<JsonElement>();
+        var patToken = regBody.GetProperty("token").GetString()!;
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", patToken);
+
+        // Register device push token
+        var tokenRes = await client.PostAsJsonAsync("/api/v1/patient/device-token", new { deviceToken = "fcm-token-demo-001" });
+        Assert.Equal(HttpStatusCode.OK, tokenRes.StatusCode);
+
+        // Wrong password fails deletion with 401
+        var badDel = await client.PostAsJsonAsync("/api/v1/patient/account/delete", new { currentPassword = "Wrong@Password", reason = "test" });
+        Assert.Equal(HttpStatusCode.Unauthorized, badDel.StatusCode);
+
+        // Correct password deactivates account and revokes sessions
+        var okDel = await client.PostAsJsonAsync("/api/v1/patient/account/delete", new { currentPassword = "Delete@12345", reason = "تجربة حذف" });
+        Assert.Equal(HttpStatusCode.OK, okDel.StatusCode);
+
+        // Old token is now rejected and login no longer works
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/patient/profile")).StatusCode);
+        client.DefaultRequestHeaders.Authorization = null;
+        var relogin = await client.PostAsJsonAsync("/api/v1/patient/auth/login", new { phone = "0799998877", password = "Delete@12345" });
+        Assert.Equal(HttpStatusCode.Forbidden, relogin.StatusCode);
+    }
 }

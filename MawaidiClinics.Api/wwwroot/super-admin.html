@@ -892,6 +892,13 @@ async function logout(sessionExpired = false) {
       if (sec === "outbox") await loadOutboxSection();
     }
 
+    function renderAdminPhoneHtml(phone) {
+      const cleaned = String(phone || "").replace(/[^\d+]/g, "").trim();
+      if (!cleaned) return phone || "—";
+      const safe = String(phone || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+      return `<a href="tel:${cleaned}" style="color:#0f766e;font-weight:700;text-decoration:none;direction:ltr;display:inline-block;" title="اتصال مباشر">${safe}</a>`;
+    }
+
     async function loadOverview() {
       const data = await apiFetch("/admin/overview");
       document.getElementById("stTotalClinics").textContent = data.totalClinics;
@@ -902,7 +909,7 @@ async function logout(sessionExpired = false) {
         <tr>
           <td><strong>${a.bookingReference}</strong></td>
           <td>${a.patientName}</td>
-          <td>${a.patientPhone}</td>
+          <td>${renderAdminPhoneHtml(a.patientPhone)}</td>
           <td>${a.clinicNameAr}</td>
           <td>${a.appointmentDate} (${a.startTime})</td>
           <td><span class="pill pill-ok">${a.statusLabelAr}</span></td>
@@ -1036,7 +1043,7 @@ async function toggleClinic(id) {
       const list = await apiFetch(`/admin/users?search=${q}`);
       document.getElementById("patientsBody").innerHTML = list.map(p => `
         <tr class="${p.isHighRisk ? "high-risk" : ""}">
-          <td><strong>${p.patientPhone}</strong></td>
+          <td><strong>${renderAdminPhoneHtml(p.patientPhone)}</strong></td>
           <td>${p.patientName}</td>
           <td>${p.totalAppointments}</td>
           <td>${p.completedCount}</td>
@@ -1072,7 +1079,7 @@ async function toggleClinic(id) {
         <tr>
           <td><strong>${a.bookingReference}</strong></td>
           <td>${a.clinicNameAr} — ${a.doctorNameAr}</td>
-          <td>${a.patientName} (${a.patientPhone})</td>
+          <td>${a.patientName} (${renderAdminPhoneHtml(a.patientPhone)})</td>
           <td>${a.appointmentDate} ${a.startTime}</td>
           <td><span class="pill" style="background:var(--primary-soft);color:var(--primary-dark)">${a.statusLabelAr}</span></td>
           <td>

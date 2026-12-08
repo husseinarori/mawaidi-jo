@@ -1,27 +1,12 @@
 import 'package:flutter/material.dart';
 import '../../core/l10n/app_strings.dart';
+import '../../core/l10n/legal_texts.dart';
 import '../../core/theme/app_theme.dart';
 import '../../state/app_state.dart';
 
 class SettingsScreen extends StatelessWidget {
   final AppState appState;
   const SettingsScreen({super.key, required this.appState});
-
-  void _showPolicyDialog(BuildContext context, String title, String body) {
-    showDialog(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: Text(title),
-        content: SingleChildScrollView(child: Text(body)),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(AppStrings.tr(appState.lang, 'إغلاق', 'Close')),
-          ),
-        ],
-      ),
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -74,28 +59,20 @@ class SettingsScreen extends StatelessWidget {
                     ListTile(
                       leading: const Icon(Icons.privacy_tip_outlined, color: MwdColors.primary),
                       title: Text(AppStrings.tr(lang, 'الخصوصية وحماية البيانات', 'Privacy & Data Protection')),
-                      onTap: () => _showPolicyDialog(
+                      onTap: () => showLegalDocumentDialog(
                         context,
-                        AppStrings.tr(lang, 'سياسة الخصوصية', 'Privacy Notice'),
-                        AppStrings.tr(
-                          lang,
-                          'تُستخدم بياناتك الشخصية (الاسم ورقم الهاتف) حصرياً لتأكيد مواعيدك الطبية مع العيادة المختارة وإرسال تنبيهات الحالة.',
-                          'Your contact information (name and phone) is used solely to confirm medical appointments with your selected clinic and deliver booking status updates.',
-                        ),
+                        isPrivacy: true,
+                        lang: lang,
                       ),
                     ),
                     const Divider(height: 1),
                     ListTile(
                       leading: const Icon(Icons.description_outlined, color: MwdColors.primary),
                       title: Text(AppStrings.tr(lang, 'شروط الاستخدام', 'Terms of Use')),
-                      onTap: () => _showPolicyDialog(
+                      onTap: () => showLegalDocumentDialog(
                         context,
-                        AppStrings.tr(lang, 'شروط الاستخدام', 'Terms of Use'),
-                        AppStrings.tr(
-                          lang,
-                          'الحجوزات تخضع لأوقات الدوام وسعة العيادة المحددة. يمكنك تعديل أو إلغاء الموعد قبل موعده وفق سياسة العيادة.',
-                          'Bookings follow clinic schedules and hourly capacity limits. You may reschedule or cancel prior to your appointment.',
-                        ),
+                        isPrivacy: false,
+                        lang: lang,
                       ),
                     ),
                   ],

@@ -1279,6 +1279,12 @@ public class ClinicPortalController : ControllerBase
             reason: "ClinicCompleted",
             notes: "تم إتمام الزيارة الطبية",
             webhookEventType: "appointment.completed",
+            patientNotification: (
+                "BookingCompleted",
+                "تم إتمام زيارتك الطبية",
+                "Visit Completed",
+                "شكراً لزيارتك، تم تسجيل اكتمال الموعد رقم {ref} بتاريخ {date}.",
+                "Thank you for visiting. Booking {ref} on {date} has been marked completed."),
             ct: ct);
 
         if (!res.Success)

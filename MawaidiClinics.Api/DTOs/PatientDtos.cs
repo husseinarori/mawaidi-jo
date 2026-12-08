@@ -50,3 +50,12 @@ public record DoctorScheduleDto(
     string? BreakEnd,
     bool IsWorkingDay
 );
+
+public record RegisterDeviceTokenRequest(
+    [MaxLength(300)] string? DeviceToken
+);
+
+public record DeletePatientAccountRequest(
+    [Required, MinLength(6), MaxLength(100)] string CurrentPassword,
+    [MaxLength(400)] string? Reason
+);

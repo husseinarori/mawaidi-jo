@@ -114,7 +114,7 @@ public class BookingTransactionService : IBookingTransactionService
         CancellationToken ct = default,
         string? idempotencyKey = null)
     {
-        var normalizedPhone = request.PatientPhone.Trim();
+        var normalizedPhone = PhoneNormalizer.NormalizeJordanPhone(request.PatientPhone);
         var cleanIdempotencyKey = string.IsNullOrWhiteSpace(idempotencyKey)
             ? null
             : idempotencyKey.Trim();
@@ -387,7 +387,7 @@ public class BookingTransactionService : IBookingTransactionService
         ManualAppointmentRequest request,
         CancellationToken ct = default)
     {
-        var normalizedPhone = request.PatientPhone.Trim();
+        var normalizedPhone = PhoneNormalizer.NormalizeJordanPhone(request.PatientPhone);
         var isBlocked = await _db.BlockedPatients
             .AsNoTracking()
             .IgnoreQueryFilters()

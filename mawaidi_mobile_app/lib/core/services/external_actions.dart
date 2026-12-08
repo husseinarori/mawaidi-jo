@@ -237,4 +237,33 @@ class ExternalActions {
         subject: '${details.clinicNameAr} (${details.bookingReference})',
         fallbackCopiedMessage: AppStrings.tr(lang, 'تم نسخ ملخص الموعد للمشاركة', 'Appointment summary copied to share'),
       );
+
+  static Future<void> callPhone(
+    BuildContext context,
+    String rawPhone, {
+    String lang = 'ar',
+  }) async {
+    final cleaned = rawPhone.replaceAll(RegExp(r'[^\d+]'), '').trim();
+    if (cleaned.isEmpty) return;
+    final uri = Uri(scheme: 'tel', path: cleaned);
+    try {
+      final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (launched) return;
+    } catch (_) {}
+
+    await Clipboard.setData(ClipboardData(text: rawPhone.trim()));
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            AppStrings.tr(
+              lang,
+              'تعذر فتح تطبيق الاتصال؛ تم نسخ الرقم للحافظة',
+              'Could not open dialer; phone number copied to clipboard',
+            ),
+          ),
+        ),
+      );
+    }
+  }
 }
