@@ -11,6 +11,10 @@ abstract class SecureTokenStore {
 class FlutterSecureTokenStore implements SecureTokenStore {
   static const _storage = FlutterSecureStorage(
     aOptions: AndroidOptions(),
+    iOptions: IOSOptions(
+      accessibility: KeychainAccessibility.first_unlock_this_device,
+      synchronizable: false,
+    ),
     webOptions: WebOptions(dbName: 'MawaidiSecureStore', publicKey: 'MawaidiAuthKey'),
   );
 
@@ -158,21 +162,40 @@ class SessionService {
   }
 
   Future<({String name, String phone, String email})> getSavedContact() async {
+    var name = (await _tokenStore.read(_kName)) ?? '';
+    var phone = (await _tokenStore.read(_kPhone)) ?? '';
+    var email = (await _tokenStore.read(_kEmail)) ?? '';
+
     final prefs = await SharedPreferences.getInstance();
-    return (
-      name: prefs.getString(_kName) ?? '',
-      phone: prefs.getString(_kPhone) ?? '',
-      email: prefs.getString(_kEmail) ?? '',
-    );
+    if (name.isEmpty && prefs.containsKey(_kName)) {
+      name = prefs.getString(_kName) ?? '';
+      if (name.isNotEmpty) await _tokenStore.write(_kName, name);
+      await prefs.remove(_kName);
+    }
+    if (phone.isEmpty && prefs.containsKey(_kPhone)) {
+      phone = prefs.getString(_kPhone) ?? '';
+      if (phone.isNotEmpty) await _tokenStore.write(_kPhone, phone);
+      await prefs.remove(_kPhone);
+    }
+    if (email.isEmpty && prefs.containsKey(_kEmail)) {
+      email = prefs.getString(_kEmail) ?? '';
+      if (email.isNotEmpty) await _tokenStore.write(_kEmail, email);
+      await prefs.remove(_kEmail);
+    }
+
+    return (name: name, phone: phone, email: email);
   }
 
   Future<void> saveContact({required String name, required String phone, String? email}) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_kName, name.trim());
-    await prefs.setString(_kPhone, phone.trim());
+    await _tokenStore.write(_kName, name.trim());
+    await _tokenStore.write(_kPhone, phone.trim());
     if (email != null) {
-      await prefs.setString(_kEmail, email.trim());
+      await _tokenStore.write(_kEmail, email.trim());
     }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_kName);
+    await prefs.remove(_kPhone);
+    await prefs.remove(_kEmail);
   }
 
   Future<Set<int>> getLocalFavoriteIds() async {
@@ -197,11 +220,21 @@ class SessionService {
     await prefs.setStringList(_kFavDocIds, ids.map((e) => e.toString()).toList());
   }
 
-  Future<void> clearAuth() async {
+  Future<void> clearAuth({bool clearLocalData = true}) async {
     await _tokenStore.delete(_kToken);
     await _tokenStore.delete(_kRefreshToken);
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kToken);
     await prefs.remove(_kRefreshToken);
+    if (clearLocalData) {
+      await _tokenStore.delete(_kName);
+      await _tokenStore.delete(_kPhone);
+      await _tokenStore.delete(_kEmail);
+      await prefs.remove(_kName);
+      await prefs.remove(_kPhone);
+      await prefs.remove(_kEmail);
+      await prefs.remove(_kFavIds);
+      await prefs.remove(_kFavDocIds);
+    }
   }
 }

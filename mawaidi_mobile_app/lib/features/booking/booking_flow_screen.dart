@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/input_validators.dart';
 import '../../core/widgets/mwd_widgets.dart';
 import '../../data/models/patient_models.dart';
 import '../../data/services/api_client.dart';
@@ -145,9 +146,9 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
     final lang = widget.appState.lang;
     final name = _nameCtrl.text.trim();
     final phone = _phoneCtrl.text.trim();
-    if (_doctorId == null || _selectedSlot == null || name.length < 2 || phone.length < 7) {
+    if (_doctorId == null || _selectedSlot == null || name.length < 2 || !InputValidators.isValidJordanPhone(phone)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppStrings.tr(lang, 'يرجى إكمال بيانات الحجز واختيار الوقت', 'Please complete all required booking details'))),
+        SnackBar(content: Text(AppStrings.tr(lang, 'يرجى إكمال بيانات الحجز برقم هاتف أردني صحيح واختيار الوقت', 'Please enter valid details and a Jordanian phone number'))),
       );
       return;
     }

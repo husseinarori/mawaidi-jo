@@ -77,7 +77,7 @@ class _AppointmentDetailsScreenState extends State<AppointmentDetailsScreen> {
     } catch (e) {
       if (mounted && !silent) {
         setState(() {
-          _error = e.toString();
+          _error = ApiException.friendlyMessage(e, widget.appState.lang);
           _loading = false;
         });
       }

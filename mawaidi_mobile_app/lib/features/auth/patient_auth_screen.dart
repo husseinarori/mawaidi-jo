@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/l10n/legal_texts.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/input_validators.dart';
 import '../../data/services/api_client.dart';
 import '../../state/app_state.dart';
 import '../shell/main_shell.dart';
@@ -56,13 +57,48 @@ class _PatientAuthScreenState extends State<PatientAuthScreen> {
     final phone = _phoneCtrl.text.trim();
     final pass = _passwordCtrl.text;
     final name = _nameCtrl.text.trim();
+    final email = _emailCtrl.text.trim();
 
-    if (phone.length < 9 || pass.length < 6 || (_isRegister && name.length < 2)) {
+    if (!InputValidators.isValidJordanPhone(phone)) {
       setState(() {
         _error = AppStrings.tr(
           lang,
-          'يرجى إدخال بيانات صالحة (رقم هاتف أردني وكلمة مرور 6 أحرف على الأقل)',
-          'Please enter valid details (Jordanian phone and password min 6 chars)',
+          'يرجى إدخال رقم هاتف أردني صحيح (مثل 079xxxxxxx)',
+          'Please enter a valid Jordanian phone number (e.g. 079xxxxxxx)',
+        );
+      });
+      return;
+    }
+
+    if (_isRegister) {
+      if (name.length < 2) {
+        setState(() {
+          _error = AppStrings.tr(lang, 'يرجى إدخال الاسم الكامل', 'Please enter your full name');
+        });
+        return;
+      }
+      if (!InputValidators.isValidOptionalEmail(email)) {
+        setState(() {
+          _error = AppStrings.tr(lang, 'صيغة البريد الإلكتروني غير صالحة', 'Invalid email address');
+        });
+        return;
+      }
+      if (!InputValidators.isStrongRegistrationPassword(pass)) {
+        setState(() {
+          _error = AppStrings.tr(
+            lang,
+            'كلمة المرور يجب أن تكون 8 أحرف على الأقل وتحتوي على أحرف وأرقام',
+            'Password must be at least 8 characters and include letters and numbers',
+          );
+        });
+        return;
+      }
+    } else if (pass.length < 6) {
+      setState(() {
+        _error = AppStrings.tr(
+          lang,
+          'يرجى إدخال كلمة المرور',
+          'Please enter your password',
         );
       });
       return;

@@ -20,6 +20,13 @@ class ApiException implements Exception {
 
   @override
   String toString() => message;
+
+  static String friendlyMessage(Object? error, String lang) {
+    if (error is ApiException) return error.message;
+    return lang == 'en'
+        ? 'An unexpected error occurred. Please try again.'
+        : 'حدث خطأ غير متوقع، يرجى المحاولة مرة أخرى.';
+  }
 }
 
 class ApiClient {
@@ -60,10 +67,8 @@ class ApiClient {
     return headers;
   }
 
-  Uri _uri(String path, [Map<String, String>? query]) {
-    final uri = Uri.parse('${ApiConfig.baseUrl}$path');
-    return (query == null || query.isEmpty) ? uri : uri.replace(queryParameters: query);
-  }
+  Uri _uri(String path, [Map<String, String>? query]) =>
+      ApiConfig.buildEndpointUri(ApiConfig.baseUrl, path, query);
 
   bool _isRefreshEndpoint(String path) =>
       path.contains('/auth/refresh');

@@ -201,7 +201,7 @@ class ProfileScreen extends StatelessWidget {
                       } catch (e) {
                         setDialog(() {
                           saving = false;
-                          errorMsg = e.toString();
+                          errorMsg = ApiException.friendlyMessage(e, lang);
                         });
                       }
                     },
@@ -287,7 +287,7 @@ class ProfileScreen extends StatelessWidget {
                           child: snap.connectionState == ConnectionState.waiting
                               ? const Center(child: CircularProgressIndicator())
                               : snap.hasError
-                                  ? Center(child: Text('${snap.error}'))
+                                  ? Center(child: Text(ApiException.friendlyMessage(snap.error, lang)))
                                   : sessions.isEmpty
                                       ? Center(
                                           child: Text(AppStrings.tr(lang, 'لا توجد جلسات مسجلة', 'No sessions found')),
@@ -475,7 +475,7 @@ class ProfileScreen extends StatelessWidget {
                       } catch (e) {
                         setDialog(() {
                           deleting = false;
-                          errorMsg = e.toString();
+                          errorMsg = ApiException.friendlyMessage(e, lang);
                         });
                       }
                     },

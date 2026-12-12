@@ -24,13 +24,29 @@ class ExternalActions {
     return (lat: lat, lng: lng);
   }
 
+  static const Set<String> _allowedMapsHosts = {
+    'maps.google.com',
+    'www.google.com',
+    'google.com',
+    'maps.app.goo.gl',
+    'goo.gl',
+  };
+
   static bool isValidLaunchableUrl(String? rawUrl) {
     final raw = (rawUrl ?? '').trim();
     if (raw.isEmpty) return false;
     final uri = Uri.tryParse(raw);
-    if (uri == null) return false;
+    if (uri == null || uri.userInfo.isNotEmpty) return false;
     final scheme = uri.scheme.toLowerCase();
-    return scheme == 'https' || scheme == 'http' || scheme == 'geo';
+    if (scheme == 'geo') return true;
+    if (scheme != 'https') return false;
+    final host = uri.host.toLowerCase();
+    if (!_allowedMapsHosts.contains(host)) return false;
+    if ((host == 'www.google.com' || host == 'google.com' || host == 'goo.gl') &&
+        !uri.path.toLowerCase().startsWith('/maps')) {
+      return false;
+    }
+    return true;
   }
 
   /// Builds a valid Google Maps URI using verified coordinates/URL or address fallback.
@@ -182,12 +198,21 @@ class ExternalActions {
     String? subject,
     required String fallbackCopiedMessage,
   }) async {
+    Rect origin = const Rect.fromLTWH(0, 0, 1, 1);
+    try {
+      final renderObj = context.findRenderObject();
+      if (renderObj is RenderBox && renderObj.hasSize) {
+        origin = renderObj.localToGlobal(Offset.zero) & renderObj.size;
+      }
+    } catch (_) {}
+
     try {
       final result = await SharePlus.instance.share(
         ShareParams(
           text: text,
           title: subject,
           subject: subject,
+          sharePositionOrigin: origin,
         ),
       );
       if (result.status != ShareResultStatus.unavailable) {

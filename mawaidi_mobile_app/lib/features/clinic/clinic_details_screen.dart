@@ -6,6 +6,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/mwd_widgets.dart';
 import '../../core/widgets/review_widgets.dart';
 import '../../data/models/patient_models.dart';
+import '../../data/services/api_client.dart';
 import '../../state/app_state.dart';
 import '../auth/patient_auth_screen.dart';
 import '../booking/booking_flow_screen.dart';
@@ -71,7 +72,7 @@ class _ClinicDetailsScreenState extends State<ClinicDetailsScreen> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          if (_details == null) _error = e.toString();
+          if (_details == null) _error = ApiException.friendlyMessage(e, widget.appState.lang);
           _loading = false;
         });
       }
@@ -96,7 +97,7 @@ class _ClinicDetailsScreenState extends State<ClinicDetailsScreen> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          _reviewsError = e.toString();
+          _reviewsError = ApiException.friendlyMessage(e, widget.appState.lang);
           _loadingReviews = false;
         });
       }
@@ -148,7 +149,9 @@ class _ClinicDetailsScreenState extends State<ClinicDetailsScreen> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(ApiException.friendlyMessage(e, lang))),
+        );
       }
     }
   }

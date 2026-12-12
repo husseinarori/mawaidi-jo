@@ -3,6 +3,7 @@ import '../../core/l10n/app_strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/mwd_widgets.dart';
 import '../../data/models/patient_models.dart';
+import '../../data/services/api_client.dart';
 import '../../state/app_state.dart';
 import 'appointment_details_screen.dart';
 
@@ -73,7 +74,9 @@ class _MyAppointmentsScreenState extends State<MyAppointmentsScreen>
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(ApiException.friendlyMessage(e, lang))),
+        );
       }
     }
   }

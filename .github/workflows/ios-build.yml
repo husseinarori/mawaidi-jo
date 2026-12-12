@@ -1,0 +1,155 @@
+name: Mawaidi iOS Build (Unsigned IPA)
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_base_url:
+        description: 'Cloud API Base URL (--dart-define=API_BASE_URL)'
+        required: false
+        default: 'http://178.104.126.99:3951/api/v1'
+  push:
+    branches:
+      - main
+    paths:
+      - 'mawaidi_mobile_app/lib/**'
+      - 'mawaidi_mobile_app/test/**'
+      - 'mawaidi_mobile_app/ios/**'
+      - 'mawaidi_mobile_app/pubspec.yaml'
+      - 'mawaidi_mobile_app/pubspec.lock'
+      - '.github/workflows/ios-build.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-release-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ios-unsigned:
+    name: Build Mawaidi iOS (Unsigned IPA)
+    runs-on: macos-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter SDK (3.24.5 stable)
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: 'stable'
+          cache: true
+
+      - name: Prepare artifact output directory and print environment
+        shell: bash
+        run: |
+          mkdir -p ios-build-artifacts
+          echo "=== Tooling Versions ==="
+          flutter --version
+          dart --version
+          xcodebuild -version
+          pod --version
+
+      - name: Install Flutter dependencies
+        working-directory: mawaidi_mobile_app
+        run: flutter pub get
+
+      - name: Run Flutter static analyzer
+        working-directory: mawaidi_mobile_app
+        run: flutter analyze --no-pub
+
+      - name: Run Flutter automated tests
+        working-directory: mawaidi_mobile_app
+        run: flutter test --reporter expanded
+
+      - name: Fetch iOS engine artifacts & install CocoaPods dependencies
+        working-directory: mawaidi_mobile_app
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter precache --ios
+          cd ios
+          pod install --repo-update 2>&1 | tee ../../ios-build-artifacts/pod-install.log
+
+      - name: Validate Xcode workspace and schemes
+        working-directory: mawaidi_mobile_app
+        run: xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -list
+
+      - name: Build iOS release application (--no-codesign)
+        working-directory: mawaidi_mobile_app
+        shell: bash
+        env:
+          API_URL_INPUT: ${{ github.event.inputs.api_base_url }}
+        run: |
+          set -euo pipefail
+          TARGET_API_URL="${API_URL_INPUT:-http://178.104.126.99:3951/api/v1}"
+          echo "Building Mawaidi iOS Release (no-codesign) targeting: $TARGET_API_URL"
+          flutter build ios --release --no-codesign \
+            --dart-define=API_BASE_URL="$TARGET_API_URL" \
+            2>&1 | tee ../ios-build-artifacts/flutter-build-ios.log
+
+      - name: Verify Runner.app and package Mawaidi-iOS-Unsigned.ipa
+        working-directory: mawaidi_mobile_app
+        shell: bash
+        env:
+          API_URL_INPUT: ${{ github.event.inputs.api_base_url }}
+        run: |
+          set -euo pipefail
+          APP_PATH="build/ios/iphoneos/Runner.app"
+          if [ ! -d "$APP_PATH" ] || [ ! -f "$APP_PATH/Info.plist" ]; then
+            echo "ERROR: Expected $APP_PATH or Info.plist was not produced."
+            exit 1
+          fi
+
+          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP_PATH/Info.plist")
+          DISPLAY_NAME=$(/usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" "$APP_PATH/Info.plist")
+          VERSION_NAME=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP_PATH/Info.plist")
+          BUILD_NUM=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP_PATH/Info.plist")
+
+          STAGING_DIR="$(pwd)/build/ios/ipa_staging"
+          rm -rf "$STAGING_DIR"
+          mkdir -p "$STAGING_DIR/Payload"
+          cp -a "$APP_PATH" "$STAGING_DIR/Payload/Runner.app"
+
+          IPA_OUT="$(pwd)/../ios-build-artifacts/Mawaidi-iOS-Unsigned.ipa"
+          rm -f "$IPA_OUT"
+          (cd "$STAGING_DIR" && zip -qry "$IPA_OUT" Payload)
+          rm -rf "$STAGING_DIR"
+
+          if [ ! -s "$IPA_OUT" ]; then
+            echo "ERROR: Packaged IPA is missing or empty: $IPA_OUT"
+            exit 1
+          fi
+
+          unzip -tq "$IPA_OUT"
+          IPA_SIZE=$(stat -f%z "$IPA_OUT")
+          TARGET_API_URL="${API_URL_INPUT:-http://178.104.126.99:3951/api/v1}"
+
+          {
+            echo "Mawaidi iOS Unsigned Build Summary"
+            echo "=================================="
+            echo "Artifact: Mawaidi-iOS-Unsigned.ipa (UNSIGNED - requires Sideloadly/AltStore/Apple Account signing)"
+            echo "Size (bytes): $IPA_SIZE"
+            echo "Bundle Identifier: $BUNDLE_ID"
+            echo "Display Name: $DISPLAY_NAME"
+            echo "Version: $VERSION_NAME ($BUILD_NUM)"
+            echo "API_BASE_URL: $TARGET_API_URL"
+            echo "Commit SHA: ${{ github.sha }}"
+            echo "Runner OS: $(sw_vers -productName) $(sw_vers -productVersion)"
+            echo "Xcode: $(xcodebuild -version | tr '\n' ' ')"
+            echo "Built At (UTC): $(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          } | tee ../ios-build-artifacts/BUILD_INFO.txt
+
+      - name: Upload Mawaidi-iOS-IPA artifact (and logs on failure)
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Mawaidi-iOS-IPA
+          path: |
+            ios-build-artifacts/Mawaidi-iOS-Unsigned.ipa
+            ios-build-artifacts/BUILD_INFO.txt
+            ios-build-artifacts/*.log
+          retention-days: 30
+          if-no-files-found: warn

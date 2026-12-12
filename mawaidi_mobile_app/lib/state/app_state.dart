@@ -184,10 +184,16 @@ class AppState extends ChangeNotifier {
     _token = null;
     _refreshToken = null;
     _profile = null;
+    _savedName = '';
+    _savedPhone = '';
+    _savedEmail = '';
     _notifications = const [];
     _myAppointments = const [];
+    _favoriteIds.clear();
+    _favoriteDoctorIds.clear();
+    _favoriteClinics = const [];
     _resetSyncBaselines();
-    await session.clearAuth();
+    await session.clearAuth(clearLocalData: true);
     if (!_appointmentsStreamController.isClosed) {
       _appointmentsStreamController.add(_myAppointments);
     }
@@ -389,8 +395,12 @@ class AppState extends ChangeNotifier {
       _specialties = results[0] as List<Specialty>;
       _locations = results[1] as List<CityArea>;
       _allClinics = results[2] as List<ClinicSummary>;
-    } catch (e) {
-      _homeError = e.toString();
+    } on ApiException catch (e) {
+      _homeError = e.message;
+    } catch (_) {
+      _homeError = _lang == 'en'
+          ? 'Could not load clinics right now. Please try again.'
+          : 'تعذر تحميل العيادات حالياً. يرجى المحاولة مجدداً.';
     } finally {
       _loadingHome = false;
       notifyListeners();

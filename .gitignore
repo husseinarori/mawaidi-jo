@@ -3,6 +3,20 @@
 .env.*
 !.env.example
 **/appsettings.Development.json
+**/appsettings.Production.json
+**/appsettings.Testing.json
+
+# Bundled Local Tooling & Signing Secrets
+.tools/
+**/.tools/
+*.jks
+*.keystore
+key.properties
+*.p12
+*.pem
+*.key
+google-services.json
+GoogleService-Info.plist
 
 # .NET Build Artifacts & IDE Files
 **/[Bb]in/
@@ -34,6 +48,10 @@ artifacts/
 **/.pub/
 *.apk
 *.aab
+*.ipa
+*.mobileprovision
+*.cer
+ios-build-artifacts/
 **/.gradle/
 **/android/.gradle/
 **/android/app/debug/

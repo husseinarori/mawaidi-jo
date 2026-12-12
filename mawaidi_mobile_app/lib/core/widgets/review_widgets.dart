@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../data/models/patient_models.dart';
+import '../../data/services/api_client.dart';
 import '../l10n/app_strings.dart';
 import '../theme/app_theme.dart';
 import 'mwd_widgets.dart';
@@ -395,7 +396,7 @@ Future<bool> showWriteReviewSheet({
                       } catch (e) {
                         setModal(() {
                           submitting = false;
-                          submitError = e.toString();
+                          submitError = ApiException.friendlyMessage(e, lang);
                         });
                       }
                     },

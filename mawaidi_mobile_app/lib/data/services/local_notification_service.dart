@@ -43,7 +43,16 @@ class LocalNotificationService {
 
     try {
       const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
-      const darwinSettings = DarwinInitializationSettings();
+      const darwinSettings = DarwinInitializationSettings(
+        requestAlertPermission: true,
+        requestSoundPermission: true,
+        requestBadgePermission: true,
+        defaultPresentAlert: true,
+        defaultPresentBanner: true,
+        defaultPresentSound: true,
+        defaultPresentBadge: true,
+        defaultPresentList: true,
+      );
       const initSettings = InitializationSettings(
         android: androidSettings,
         iOS: darwinSettings,
@@ -106,11 +115,21 @@ class LocalNotificationService {
         channelDescription: _androidChannelDesc,
         importance: Importance.max,
         priority: Priority.high,
+        visibility: NotificationVisibility.private,
         ticker: 'Mawaidi',
+      );
+      const darwinDetails = DarwinNotificationDetails(
+        presentAlert: true,
+        presentBanner: true,
+        presentSound: true,
+        presentBadge: true,
+        presentList: true,
+        interruptionLevel: InterruptionLevel.active,
       );
       const details = NotificationDetails(
         android: androidDetails,
-        iOS: DarwinNotificationDetails(),
+        iOS: darwinDetails,
+        macOS: darwinDetails,
       );
       await _plugin.show(
         safeId & 0x7FFFFFFF,
