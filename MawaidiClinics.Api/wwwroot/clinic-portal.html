@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>بوابة العيادة — مواعيدي الأردن</title>
-  <link rel="stylesheet" href="/css/mawaidi-ds.css?v=20261207a" />
+  <link rel="stylesheet" href="/css/mawaidi-ds.css?v=20261213a" />
 </head>
 <body>
   <!-- ======================================================================
@@ -267,6 +267,12 @@
               <div class="mwd-popover-list">
                 <button id="profileSettingsBtn" type="button" class="mwd-popover-item" data-owner-only="true" onclick="closePopovers();switchView('settings');">
                   <strong data-i18n="tabSettings">إعدادات العيادة</strong>
+                </button>
+                <button type="button" class="mwd-popover-item" onclick="closePopovers();openChangePasswordModal();">
+                  <strong data-i18n="changePasswordBtn">تغيير كلمة المرور</strong>
+                </button>
+                <button type="button" class="mwd-popover-item" style="color:var(--mwd-warn-fg);" onclick="closePopovers();logoutAllSessions();">
+                  <strong data-i18n="logoutAllBtn">خروج من جميع الأجهزة</strong>
                 </button>
                 <button type="button" class="mwd-popover-item" style="color:var(--mwd-bad-fg);" onclick="closePopovers();logout();">
                   <strong data-i18n="signOut">تسجيل خروج</strong>
@@ -673,6 +679,12 @@
               </label>
 
               <div class="mwd-field">
+                <label class="mwd-label" for="setMaxPerHour" data-i18n="settingsMaxPerHourLabel">الحد الأقصى للمواعيد في الساعة (1–12)</label>
+                <input id="setMaxPerHour" class="mwd-input mwd-num" type="number" min="1" max="12" value="4" />
+                <div style="font-size:12px;color:var(--mwd-text-muted);margin-top:4px;" data-i18n="settingsMaxPerHourHint">يتحكم بالطاقة الاستيعابية الساعية القصوى عند توزيع الحجوزات.</div>
+              </div>
+
+              <div class="mwd-field">
                 <label class="mwd-label" for="setMapsUrl" data-i18n="settingsMapsLabel">رابط الموقع على Google Maps</label>
                 <input id="setMapsUrl" class="mwd-input mwd-num" type="text" placeholder="https://maps.google.com/?q=..." />
               </div>
@@ -1059,6 +1071,33 @@
     </div>
   </div>
 
+  <div id="changePasswordModal" class="mwd-modal-backdrop" onclick="if(event.target===this) closeChangePasswordModal();">
+    <div class="mwd-modal">
+      <div class="mwd-modal-header">
+        <h3 class="mwd-modal-title" data-i18n="changePasswordTitle">تغيير كلمة المرور</h3>
+        <button type="button" class="mwd-btn mwd-btn-ghost mwd-btn-icon" onclick="closeChangePasswordModal()">&times;</button>
+      </div>
+      <div class="mwd-modal-body">
+        <div class="mwd-field">
+          <label class="mwd-label" for="cpCurrentPwd" data-i18n="currentPasswordLabel">كلمة المرور الحالية *</label>
+          <input id="cpCurrentPwd" class="mwd-input" type="password" autocomplete="current-password" />
+        </div>
+        <div class="mwd-field">
+          <label class="mwd-label" for="cpNewPwd" data-i18n="newPasswordLabel">كلمة المرور الجديدة *</label>
+          <input id="cpNewPwd" class="mwd-input" type="password" autocomplete="new-password" />
+        </div>
+        <div class="mwd-field">
+          <label class="mwd-label" for="cpConfirmPwd" data-i18n="confirmPasswordLabel">تأكيد كلمة المرور الجديدة *</label>
+          <input id="cpConfirmPwd" class="mwd-input" type="password" autocomplete="new-password" />
+        </div>
+      </div>
+      <div class="mwd-modal-footer">
+        <button type="button" class="mwd-btn mwd-btn-secondary" onclick="closeChangePasswordModal()" data-i18n="proposeCancel">إلغاء</button>
+        <button id="cpSubmitBtn" type="button" class="mwd-btn mwd-btn-primary" onclick="submitChangePassword()" data-i18n="saveChangesBtn">حفظ التغييرات</button>
+      </div>
+    </div>
+  </div>
+
   <div id="legalModal" class="mwd-modal-backdrop" onclick="if(event.target===this) closeLegalModal();">
     <div class="mwd-modal mwd-modal-lg">
       <div class="mwd-modal-header">
@@ -1074,7 +1113,7 @@
     </div>
   </div>
 
-  <script src="/js/mawaidi-ui.js?v=20261207a"></script>
-  <script src="/js/clinic-portal-app.js?v=20261207a"></script>
+  <script src="/js/mawaidi-ui.js?v=20261213a"></script>
+  <script src="/js/clinic-portal-app.js?v=20261213a"></script>
 </body>
 </html>

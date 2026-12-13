@@ -1,5 +1,7 @@
-﻿using MawaidiClinics.Api.Models;
+﻿using System.Security.Cryptography;
+using MawaidiClinics.Api.Models;
 using MawaidiClinics.Api.Security;
+using MawaidiClinics.Api.Services;
 using Microsoft.EntityFrameworkCore;
 
 namespace MawaidiClinics.Api.Data;
@@ -235,10 +237,12 @@ var existingSet = (await db.CityAreas
         db.Specialties.AddRange(dental, internalMed, pediatrics, derma);
         await db.SaveChangesAsync();
 
+        var devClinic1Key = $"mwd_dev101_{Guid.NewGuid():N}";
+        var devClinic2Key = $"mwd_dev102_{Guid.NewGuid():N}";
         var clinic1 = new Clinic
         {
             ClinicCode = "CLN-101",
-            PasswordHash = BCrypt.Net.BCrypt.HashPassword("Mawaidi@101"),
+            PasswordHash = BCrypt.Net.BCrypt.HashPassword($"MwdDev!{Guid.NewGuid():N}"),
             AutoApproveBookings = true,
             MaxPatientsPerHour = 4,
             NameAr = "عيادة د. شيماء محمد لطب الأسنان",
@@ -250,15 +254,16 @@ var existingSet = (await db.CityAreas
             Phone = "0791112233",
             Rating = 4.9,
             IsActive = true,
-            ApiKey = "clinic_shaimaa_live_key_2026",
-            WebhookSecret = "whsec_shaimaa_dental_secret_987654321",
-            WebhookUrl = "http://localhost:5190/api/v1/mock-clinic/webhook"
+            ApiKey = $"prefix_{devClinic1Key[..12]}",
+            ApiKeyHash = TokenAndSessionService.ComputeSha256Hex(devClinic1Key),
+            WebhookSecret = $"whsec_{Guid.NewGuid():N}",
+            WebhookUrl = null
         };
 
         var clinic2 = new Clinic
         {
             ClinicCode = "CLN-102",
-            PasswordHash = BCrypt.Net.BCrypt.HashPassword("Mawaidi@102"),
+            PasswordHash = BCrypt.Net.BCrypt.HashPassword($"MwdDev!{Guid.NewGuid():N}"),
             AutoApproveBookings = false,
             MaxPatientsPerHour = 3,
             NameAr = "عيادات الشفاء التخصصية",
@@ -270,8 +275,9 @@ var existingSet = (await db.CityAreas
             Phone = "0785556677",
             Rating = 4.8,
             IsActive = true,
-            ApiKey = "clinic_shifa_zarqa_key_2026",
-            WebhookSecret = "whsec_shifa_zarqa_secret_123456789",
+            ApiKey = $"prefix_{devClinic2Key[..12]}",
+            ApiKeyHash = TokenAndSessionService.ComputeSha256Hex(devClinic2Key),
+            WebhookSecret = $"whsec_{Guid.NewGuid():N}",
             WebhookUrl = null
         };
 

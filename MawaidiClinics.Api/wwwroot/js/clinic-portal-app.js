@@ -3,7 +3,35 @@
    Connected directly to real /api/v1/portal & /api/v1/auth endpoints
    ========================================================================== */
 
-const API_ROOT = (window.location.protocol === "file:" ? "http://localhost:5190" : window.location.origin) + "/api/v1";
+function resolvePortalServerOrigin() {
+  const defaultOrigin = window.location.protocol === "file:" ? "http://localhost:5190" : window.location.origin;
+  const allowOrigin = (raw) => {
+    try {
+      const u = new URL(String(raw || "").trim());
+      if (u.protocol === "https:") return u.origin;
+      if (u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.origin === "http://178.104.126.99:3951")) {
+        return u.origin;
+      }
+    } catch (_) {}
+    return "";
+  };
+  try {
+    const qp = new URLSearchParams(window.location.search).get("apiBase");
+    if (qp) {
+      const clean = allowOrigin(qp);
+      if (clean) {
+        sessionStorage.setItem("mawaidi_api_origin", clean);
+        return clean;
+      }
+    }
+    const stored = allowOrigin(sessionStorage.getItem("mawaidi_api_origin"));
+    if (stored) return stored;
+  } catch (_) {}
+  return defaultOrigin;
+}
+
+const SERVER_ORIGIN = resolvePortalServerOrigin();
+const API_ROOT = `${SERVER_ORIGIN}/api/v1`;
 
 let allAppointments = [];
 let portalDoctors = [];
@@ -49,19 +77,39 @@ function renderPhoneLinkHtml(rawPhone, extraStyle = "") {
   if (!telHref) return `<span class="mwd-num">${display || "—"}</span>`;
   const callTitle = MawaidiUI.getLang() === "en" ? "Call patient" : "اتصال مباشر بالمريض";
   const copyTitle = MawaidiUI.getLang() === "en" ? "Copy phone number" : "نسخ رقم الهاتف";
-  const safeJsArg = String(rawPhone || "").replace(/\\/g, "\\\\").replace(/'/g, "\\'");
   return `
-    <span class="mwd-phone-wrap" style="${extraStyle}" onclick="event.stopPropagation()">
-      <a href="${MawaidiUI.escapeHtml(telHref)}" class="mwd-phone-link mwd-num" title="${MawaidiUI.escapeHtml(callTitle)}" onclick="event.stopPropagation()">
+    <span class="mwd-phone-wrap js-stop-prop" style="${extraStyle}">
+      <a href="${MawaidiUI.escapeHtml(telHref)}" class="mwd-phone-link mwd-num js-stop-prop" title="${MawaidiUI.escapeHtml(callTitle)}">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
         <span>${display}</span>
       </a>
-      <button type="button" class="mwd-copy-mini-btn" title="${MawaidiUI.escapeHtml(copyTitle)}" aria-label="${MawaidiUI.escapeHtml(copyTitle)}" onclick="event.stopPropagation(); copyPhoneNumber('${safeJsArg}')">
+      <button type="button" class="mwd-copy-mini-btn js-copy-phone" data-copy-phone="${display}" title="${MawaidiUI.escapeHtml(copyTitle)}" aria-label="${MawaidiUI.escapeHtml(copyTitle)}">
         <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
       </button>
     </span>
   `;
 }
+
+document.addEventListener("click", (e) => {
+  const stopEl = e.target.closest(".js-stop-prop");
+  if (stopEl) e.stopPropagation();
+  const copyBtn = e.target.closest(".js-copy-phone");
+  if (copyBtn) {
+    e.stopPropagation();
+    copyPhoneNumber(copyBtn.dataset.copyPhone || "");
+  }
+  const unblockBtn = e.target.closest(".js-unblock-phone");
+  if (unblockBtn) {
+    unblockPatientPhone(unblockBtn.dataset.unblockPhone || "");
+  }
+});
+
+document.addEventListener("error", (e) => {
+  const target = e.target;
+  if (target && target.tagName === "IMG" && target.dataset.avatarFallback && target.parentElement) {
+    target.parentElement.textContent = target.dataset.avatarFallback;
+  }
+}, true);
 
 const MAWAIDI_LEGAL_TEXTS = {
   termsTitle: "شروط الاستخدام (شروط والأحكام)",
@@ -645,6 +693,8 @@ async function loadPortalData(silent = false, showSkeleton = false) {
 
     if (!silent) {
       document.getElementById("setAutoApprove").checked = !!dashboardData.autoApproveBookings;
+      const maxHrEl = document.getElementById("setMaxPerHour");
+      if (maxHrEl) maxHrEl.value = String(dashboardData.maxPatientsPerHour ?? 4);
       document.getElementById("setMapsUrl").value = dashboardData.googleMapsUrl || "";
       document.getElementById("setWebhookUrl").value = dashboardData.webhookUrl || "";
     }
@@ -956,6 +1006,7 @@ function buildRowActions(a) {
       ${canDecide ? `<button type="button" class="mwd-btn mwd-btn-warn mwd-btn-sm" onclick="openRescheduleModal(${id})">${MawaidiUI.escapeHtml(MawaidiUI.t("btnPropose"))}</button>` : ""}
       ${canOperate && !a.isCheckedIn ? `<button type="button" class="mwd-btn mwd-btn-secondary mwd-btn-sm" onclick="checkInAppt(${id})">${MawaidiUI.escapeHtml(MawaidiUI.t("btnCheckIn"))}</button>` : ""}
       ${canOperate ? `<button type="button" class="mwd-btn mwd-btn-ok mwd-btn-sm" onclick="completeAppt(${id})">${MawaidiUI.escapeHtml(MawaidiUI.t("btnComplete"))}</button>` : ""}
+      ${canOperate ? `<button type="button" class="mwd-btn mwd-btn-secondary mwd-btn-sm" onclick="noShowAppt(${id})">${MawaidiUI.escapeHtml(MawaidiUI.t("btnNoShow"))}</button>` : ""}
       ${canCancelOrResched ? `<button type="button" class="mwd-btn mwd-btn-ghost mwd-btn-sm" onclick="openClinicRescheduleModal(${id})">${MawaidiUI.escapeHtml(MawaidiUI.t("btnReschedule"))}</button>` : ""}
       ${canCancelOrResched ? `<button type="button" class="mwd-btn mwd-btn-ghost mwd-btn-sm" style="color:var(--mwd-bad-fg);" onclick="openCancelModal(${id})">${MawaidiUI.escapeHtml(MawaidiUI.t("btnCancel"))}</button>` : ""}
     </div>
@@ -1215,7 +1266,7 @@ function renderCalendar() {
           <div class="mwd-cal-hour-label mwd-num">${hh}:00</div>
           <div class="mwd-cal-hour-slot">
             ${slotEvents.map(eventChipHtml).join("")}
-            <button type="button" class="mwd-btn mwd-btn-ghost mwd-btn-sm" style="font-size:11.5px;color:var(--mwd-primary);" onclick="prefillManualFromCalendar('${calCursorDate}','${hh}:00')">${MawaidiUI.escapeHtml(MawaidiUI.t("calAddSlot"))}</button>
+            <button type="button" class="mwd-btn mwd-btn-ghost mwd-btn-sm js-cal-prefill" style="font-size:11.5px;color:var(--mwd-primary);" data-cal-date="${MawaidiUI.escapeHtml(calCursorDate)}" data-cal-slot="${hh}:00">${MawaidiUI.escapeHtml(MawaidiUI.t("calAddSlot"))}</button>
           </div>
         </div>
       `;
@@ -1239,7 +1290,7 @@ function renderCalendar() {
           const isToday = dStr === todayIso;
           return `
             <div class="mwd-cal-week-col">
-              <div class="mwd-cal-week-head ${isToday ? "is-today" : ""}" style="cursor:pointer;" onclick="calCursorDate='${dStr}';setCalendarMode('day')">
+              <div class="mwd-cal-week-head ${isToday ? "is-today" : ""} js-cal-jump" style="cursor:pointer;" data-cal-jump="${MawaidiUI.escapeHtml(dStr)}">
                 <div>${dayNames[idx]}</div>
                 <div class="mwd-num" style="font-size:11.5px;opacity:0.85;">${dStr.slice(5)}</div>
               </div>
@@ -1273,7 +1324,7 @@ function renderCalendar() {
     cellsHtml += `
       <div class="mwd-cal-month-cell ${isOther ? "is-other" : ""} ${isToday ? "is-today" : ""}">
         <div style="display:flex;justify-content:space-between;align-items:center;">
-          <button type="button" class="mwd-btn mwd-btn-ghost mwd-btn-sm mwd-num" style="padding:2px 6px;font-weight:800;" onclick="calCursorDate='${iso}';setCalendarMode('day')">${cellDate.getDate()}</button>
+          <button type="button" class="mwd-btn mwd-btn-ghost mwd-btn-sm mwd-num js-cal-jump" style="padding:2px 6px;font-weight:800;" data-cal-jump="${MawaidiUI.escapeHtml(iso)}">${cellDate.getDate()}</button>
           ${dayItems.length ? `<span class="mwd-badge info mwd-num" style="padding:1px 6px;font-size:10.5px;">${dayItems.length}</span>` : ""}
         </div>
         ${dayItems.slice(0, 2).map(eventChipHtml).join("")}
@@ -1363,16 +1414,16 @@ function normalizeTimeSpanStr(val) {
 function resolveMediaUrl(url) {
   const v = String(url || "").trim();
   if (!v) return "";
-  if (v.startsWith("http://") || v.startsWith("https://") || v.startsWith("blob:") || v.startsWith("data:")) return v;
-  const origin = window.location.protocol === "file:" ? "http://localhost:5190" : window.location.origin;
-  return origin + (v.startsWith("/") ? v : "/" + v);
+  if (v.startsWith("https://") || v.startsWith("http://") || v.startsWith("blob:") || /^data:image\/(png|jpeg|jpg|webp);base64,/i.test(v)) return v;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(v)) return "";
+  return SERVER_ORIGIN + (v.startsWith("/") ? v : "/" + v);
 }
 
 function renderDoctorAvatarInner(photoUrl, fullName) {
   const fallback = MawaidiUI.escapeHtml(String(fullName || "د").trim().charAt(0) || "د");
   const resolved = resolveMediaUrl(photoUrl);
   if (!resolved) return fallback;
-  return `<img src="${MawaidiUI.escapeHtml(resolved)}" alt="" onerror="this.parentElement.textContent='${fallback}'" />`;
+  return `<img src="${MawaidiUI.escapeHtml(resolved)}" alt="" data-avatar-fallback="${fallback}" />`;
 }
 
 function renderDoctorPhotoPreview(photoUrl, fullName = "د") {
@@ -1895,8 +1946,10 @@ async function createManualAppointment() {
 async function saveSettings() {
   const btn = document.getElementById("saveSettingsBtn");
   btn.disabled = true;
+  const maxPerHourVal = Number(document.getElementById("setMaxPerHour")?.value || 4);
   const payload = {
     autoApproveBookings: document.getElementById("setAutoApprove").checked,
+    maxPatientsPerHour: Number.isFinite(maxPerHourVal) ? Math.min(12, Math.max(1, maxPerHourVal)) : 4,
     googleMapsUrl: document.getElementById("setMapsUrl").value.trim() || null,
     webhookUrl: document.getElementById("setWebhookUrl").value.trim() || null
   };
@@ -1907,13 +1960,73 @@ async function saveSettings() {
     });
     const d = await res.json().catch(() => ({}));
     MawaidiUI.toast(d.message || "Saved", res.ok ? "ok" : "err");
-    await loadPortalData(false, false);
+    if (res.ok) await loadPortalData(false, false);
   } catch (err) {
     MawaidiUI.toast(MawaidiUI.t("errorDesc"), "err");
   } finally {
     btn.disabled = false;
   }
 }
+
+function openChangePasswordModal() {
+  document.getElementById("cpCurrentPwd").value = "";
+  document.getElementById("cpNewPwd").value = "";
+  document.getElementById("cpConfirmPwd").value = "";
+  document.getElementById("changePasswordModal")?.classList.add("open");
+}
+
+function closeChangePasswordModal() {
+  document.getElementById("changePasswordModal")?.classList.remove("open");
+}
+
+async function submitChangePassword() {
+  const cur = document.getElementById("cpCurrentPwd").value;
+  const next = document.getElementById("cpNewPwd").value;
+  const conf = document.getElementById("cpConfirmPwd").value;
+  if (!cur || !next) return MawaidiUI.toast(MawaidiUI.t("loginRequiredErr"), "err");
+  if (next !== conf) return MawaidiUI.toast(MawaidiUI.t("passwordMismatchErr"), "err");
+
+  const btn = document.getElementById("cpSubmitBtn");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await portalFetch(`${API_ROOT}/auth/change-password`, {
+      method: "POST",
+      body: JSON.stringify({ currentPassword: cur, newPassword: next })
+    });
+    const d = await res.json().catch(() => ({}));
+    MawaidiUI.toast(d.message || (res.ok ? "Updated" : "Error"), res.ok ? "ok" : "err");
+    if (res.ok) {
+      closeChangePasswordModal();
+      logout(true);
+    }
+  } catch (_) {
+    MawaidiUI.toast(MawaidiUI.t("errorDesc"), "err");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function logoutAllSessions() {
+  try {
+    const res = await portalFetch(`${API_ROOT}/auth/logout-all`, { method: "POST" });
+    const d = await res.json().catch(() => ({}));
+    MawaidiUI.toast(d.message || "Logged out all sessions", res.ok ? "ok" : "err");
+  } catch (_) {}
+  logout(false);
+}
+
+document.getElementById("calendarCanvas")?.addEventListener("click", (e) => {
+  const prefillBtn = e.target.closest(".js-cal-prefill");
+  if (prefillBtn) {
+    prefillManualFromCalendar(prefillBtn.dataset.calDate || "", prefillBtn.dataset.calSlot || "");
+    return;
+  }
+  const jumpEl = e.target.closest(".js-cal-jump");
+  if (jumpEl && jumpEl.dataset.calJump) {
+    calCursorDate = jumpEl.dataset.calJump;
+    setCalendarMode("day");
+  }
+});
 
 /* ==========================================================================
    Staff Management (ClinicOwner Only) & Blocked Patients (Both Roles)
@@ -2043,7 +2156,7 @@ function renderBlockedPatients() {
       <td>${MawaidiUI.escapeHtml(b.reasonAr || "-")}</td>
       <td class="mwd-num">${MawaidiUI.escapeHtml(MawaidiUI.formatDateTimeIso(b.blockedAtUtc))}</td>
       <td>
-        <button type="button" class="mwd-btn mwd-btn-secondary mwd-btn-sm" onclick="unblockPatientPhone('${MawaidiUI.escapeHtml(b.patientPhone)}')">${MawaidiUI.escapeHtml(MawaidiUI.t("unblockBtn"))}</button>
+        <button type="button" class="mwd-btn mwd-btn-secondary mwd-btn-sm js-unblock-phone" data-unblock-phone="${MawaidiUI.escapeHtml(b.patientPhone)}">${MawaidiUI.escapeHtml(MawaidiUI.t("unblockBtn"))}</button>
       </td>
     </tr>
   `).join("");

@@ -1,13 +1,19 @@
-﻿using MawaidiClinics.Api.Data;
+﻿using System.Security.Cryptography;
+using MawaidiClinics.Api.Data;
 using MawaidiClinics.Api.DTOs;
 using MawaidiClinics.Api.Models;
+using MawaidiClinics.Api.Security;
 using MawaidiClinics.Api.Services;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 namespace MawaidiClinics.Api.Controllers;
 
 [ApiController]
+[AllowAnonymous]
+[EnableRateLimiting(MawaidiRateLimitPolicies.AdminApi)]
 [Route("api/v1/integration")]
 public class ClinicIntegrationController : ControllerBase
 {
@@ -15,17 +21,23 @@ public class ClinicIntegrationController : ControllerBase
     private readonly IWebhookQueue _webhookQueue;
     private readonly IBookingTransactionService _bookingTx;
     private readonly IOutboxService? _outbox;
+    private readonly IAuditLogService? _audit;
+    private readonly IHostEnvironment? _env;
 
     public ClinicIntegrationController(
         AppDbContext db,
         IWebhookQueue webhookQueue,
         IBookingTransactionService bookingTx,
-        IOutboxService? outbox = null)
+        IOutboxService? outbox = null,
+        IAuditLogService? audit = null,
+        IHostEnvironment? env = null)
     {
         _db = db;
         _webhookQueue = webhookQueue;
         _bookingTx = bookingTx;
         _outbox = outbox;
+        _audit = audit;
+        _env = env;
     }
 
     private async Task<Clinic?> AuthenticateClinicAsync(CancellationToken ct)
@@ -34,9 +46,39 @@ public class ClinicIntegrationController : ControllerBase
         if (string.IsNullOrEmpty(apiKey))
             return null;
 
-        return await _db.Clinics
+        var hash = TokenAndSessionService.ComputeSha256Hex(apiKey);
+        var clinic = await _db.Clinics
             .Include(c => c.CityArea)
-            .FirstOrDefaultAsync(c => c.ApiKey == apiKey && c.IsActive, ct);
+            .FirstOrDefaultAsync(c => c.ApiKeyHash == hash && c.IsActive, ct);
+
+        if (clinic != null)
+            return clinic;
+
+        // Safe transparent one-time upgrade for legacy plaintext rows
+        var legacyClinic = await _db.Clinics
+            .Include(c => c.CityArea)
+            .FirstOrDefaultAsync(c => c.ApiKeyHash == null && c.ApiKey == apiKey && c.IsActive, ct);
+
+        if (legacyClinic != null)
+        {
+            legacyClinic.ApiKeyHash = hash;
+            var prefix = apiKey.Length >= 8 ? apiKey[..8] : "legacy";
+            legacyClinic.ApiKey = $"hashed_{legacyClinic.Id}_{prefix}";
+            await _db.SaveChangesAsync(ct);
+            return legacyClinic;
+        }
+
+        if (_audit != null)
+        {
+            await _audit.LogHttpActorAsync(
+                "IntegrationAuthFailed",
+                "ClinicApiKey",
+                TokenAndSessionService.ComputeSha256Hex(apiKey)[..12],
+                "Denied",
+                ct: ct);
+        }
+
+        return null;
     }
 
     [HttpGet("profile")]
@@ -67,8 +109,21 @@ public class ClinicIntegrationController : ControllerBase
         if (clinic == null)
             return Unauthorized(new { message = "مفتاح API غير صالح" });
 
-        clinic.WebhookUrl = string.IsNullOrWhiteSpace(request.WebhookUrl) ? null : request.WebhookUrl.Trim();
+        var validation = UrlSecurityValidator.ValidateWebhookUrl(
+            request.WebhookUrl,
+            allowHttpLocalhost: _env?.IsDevelopment() == true);
+        if (!validation.IsValid)
+            return BadRequest(new { message = validation.ErrorMessageAr });
+
+        clinic.WebhookUrl = validation.NormalizedUrl;
         await _db.SaveChangesAsync(ct);
+
+        if (_audit != null)
+        {
+            await _audit.LogAsync(
+                SecurityActorTypes.ExternalClinic, clinic.Id.ToString(), clinic.Id,
+                "WebhookUrlUpdated", "Clinic", clinic.Id.ToString(), "Success", null, ct);
+        }
 
         return Ok(new
         {
@@ -84,13 +139,47 @@ public class ClinicIntegrationController : ControllerBase
         if (clinic == null)
             return Unauthorized(new { message = "مفتاح API غير صالح" });
 
-        clinic.WebhookSecret = $"whsec_{Guid.NewGuid():N}";
+        var secretBytes = RandomNumberGenerator.GetBytes(24);
+        clinic.WebhookSecret = $"whsec_{Convert.ToHexString(secretBytes).ToLowerInvariant()}";
         await _db.SaveChangesAsync(ct);
+
+        if (_audit != null)
+        {
+            await _audit.LogAsync(
+                SecurityActorTypes.ExternalClinic, clinic.Id.ToString(), clinic.Id,
+                "WebhookSecretRotated", "Clinic", clinic.Id.ToString(), "Success", null, ct);
+        }
 
         return Ok(new
         {
             message = "تم تجديد سر التوقيع بنجاح — احفظه في نظام العيادة للتحقق من HMAC-SHA256",
             webhookSecret = clinic.WebhookSecret
+        });
+    }
+
+    [HttpPost("rotate-api-key")]
+    public async Task<IActionResult> RotateApiKey(CancellationToken ct)
+    {
+        var clinic = await AuthenticateClinicAsync(ct);
+        if (clinic == null)
+            return Unauthorized(new { message = "مفتاح API غير صالح" });
+
+        var rawKey = $"mawaidi_live_{Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant()}";
+        clinic.ApiKeyHash = TokenAndSessionService.ComputeSha256Hex(rawKey);
+        clinic.ApiKey = $"hashed_{clinic.Id}_{rawKey[..16]}";
+        await _db.SaveChangesAsync(ct);
+
+        if (_audit != null)
+        {
+            await _audit.LogAsync(
+                SecurityActorTypes.ExternalClinic, clinic.Id.ToString(), clinic.Id,
+                "ClinicApiKeyRotated", "Clinic", clinic.Id.ToString(), "Success", null, ct);
+        }
+
+        return Ok(new
+        {
+            message = "تم تجديد مفتاح API بنجاح — احفظ المفتاح الجديد فوراً فلن يُعرض مجدداً",
+            apiKey = rawKey
         });
     }
 
@@ -112,6 +201,7 @@ public class ClinicIntegrationController : ControllerBase
         var items = await query
             .OrderBy(a => a.AppointmentDate)
             .ThenBy(a => a.StartTime)
+            .Take(500)
             .Select(a => new
             {
                 a.Id,

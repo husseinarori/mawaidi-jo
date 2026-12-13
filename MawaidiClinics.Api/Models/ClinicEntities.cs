@@ -73,6 +73,8 @@ public class Clinic
 
     [Required, MaxLength(120)]
     public string ApiKey { get; set; } = string.Empty;
+    [MaxLength(64)]
+    public string? ApiKeyHash { get; set; }
     [MaxLength(500)]
     public string? WebhookUrl { get; set; }
     [Required, MaxLength(128)]
@@ -145,6 +147,8 @@ public class Appointment
     public Clinic? Clinic { get; set; }
     public int DoctorId { get; set; }
     public Doctor? Doctor { get; set; }
+    public int? PatientAccountId { get; set; }
+    public PatientAccount? PatientAccount { get; set; }
     [Required, MaxLength(150)]
     public string PatientName { get; set; } = string.Empty;
     [Required, MaxLength(20)]

@@ -135,9 +135,10 @@ public class PatientAuthAndPortalController : ControllerBase
 
         if (acc == null)
         {
+            var maskedPhone = TokenAndSessionService.ComputeSha256Hex(phone)[..12];
             await _audit.LogAsync(
-                SecurityActorTypes.Anonymous, phone, null,
-                "PatientLoginFailed", "PatientAccount", phone, "Failed",
+                SecurityActorTypes.Anonymous, $"anon_{maskedPhone}", null,
+                "PatientLoginFailed", "PatientAccount", $"hash_{maskedPhone}", "Failed",
                 new { reason = "NotFound", ipAddress = ip }, ct);
             return Unauthorized(new { message = "رقم الهاتف أو كلمة المرور غير صحيحة" });
         }

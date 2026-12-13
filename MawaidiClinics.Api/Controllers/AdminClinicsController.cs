@@ -91,7 +91,18 @@ public class AdminClinicsController : ControllerBase
         await _db.SaveChangesAsync(ct);
 
         await _audit.LogHttpActorAsync("AdminDoctorCreated", "Doctor", doctor.Id.ToString(), "Success", doctor.ClinicId, new { doctor.FullNameAr }, ct);
-        return Ok(doctor);
+        return Ok(new
+        {
+            doctor.Id,
+            doctor.ClinicId,
+            doctor.SpecialtyId,
+            doctor.FullNameAr,
+            doctor.TitleAr,
+            doctor.ConsultationFeeJod,
+            doctor.SlotDurationMinutes,
+            doctor.ExternalClinicDoctorId,
+            doctor.IsActive
+        });
     }
 
     [HttpGet("doctors/{doctorId:int}/schedule")]

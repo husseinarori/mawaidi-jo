@@ -1,4 +1,5 @@
 ﻿using System.IdentityModel.Tokens.Jwt;
+using System.Net;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
@@ -10,6 +11,8 @@ using MawaidiClinics.Api.Models;
 using MawaidiClinics.Api.Security;
 using MawaidiClinics.Api.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
@@ -33,11 +36,26 @@ builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ITenantContext, HttpTenantContext>();
 
 var jwtKey = builder.Configuration["Jwt:Key"];
-if (string.IsNullOrWhiteSpace(jwtKey) || jwtKey.Length < 16)
+if (string.IsNullOrWhiteSpace(jwtKey) || Encoding.UTF8.GetByteCount(jwtKey) < 32)
 {
     throw new InvalidOperationException(
-        "Jwt:Key is missing or too short (minimum 16 characters). Configure it via User Secrets (`dotnet user-secrets set \"Jwt:Key\" \"...\"`), environment variable `Jwt__Key`, or appsettings.<Environment>.json.");
+        "Jwt:Key is missing or too short (minimum 32 UTF-8 bytes / 256 bits). Configure it via User Secrets (`dotnet user-secrets set \"Jwt:Key\" \"...\"`), environment variable `Jwt__Key`, or appsettings.<Environment>.json.");
 }
+
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.ForwardLimit = 2;
+    var extraProxies = builder.Configuration.GetSection("ForwardedHeaders:KnownProxies").Get<string[]>();
+    if (extraProxies != null)
+    {
+        foreach (var rawProxy in extraProxies)
+        {
+            if (IPAddress.TryParse(rawProxy?.Trim(), out var proxyIp))
+                options.KnownProxies.Add(proxyIp);
+        }
+    }
+});
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
@@ -49,7 +67,12 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             ValidateLifetime = true,
             ValidateIssuerSigningKey = true,
             ValidIssuer = TokenAndSessionService.Issuer,
-            ValidAudiences = new[] { TokenAndSessionService.ClinicPortalAudience, TokenAndSessionService.PatientAudience },
+            ValidAudiences = new[]
+            {
+                TokenAndSessionService.ClinicPortalAudience,
+                TokenAndSessionService.PatientAudience,
+                TokenAndSessionService.SuperAdminAudience
+            },
             IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
             ClockSkew = TimeSpan.FromSeconds(30)
         };
@@ -86,11 +109,16 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
 
                 var tokenService = context.HttpContext.RequestServices.GetRequiredService<ITokenAndSessionService>();
                 var isValid = await tokenService.IsAccessTokenSessionValidAsync(
-                    sessionId, actorType, actorId, iatUtc, context.HttpContext.RequestAborted);
+                    sessionId,
+                    actorType,
+                    actorId,
+                    iatUtc,
+                    context.HttpContext.Request.Path.Value,
+                    context.HttpContext.RequestAborted);
 
                 if (!isValid)
                 {
-                    context.Fail("Session has been revoked, expired, or account is disabled.");
+                    context.Fail("Session has been revoked, expired, requires password rotation, or account is disabled.");
                 }
             }
         };
@@ -98,6 +126,9 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
 
 builder.Services.AddAuthorization(options =>
 {
+    options.FallbackPolicy = new AuthorizationPolicyBuilder()
+        .RequireAuthenticatedUser()
+        .Build();
     options.AddPolicy(MawaidiPolicies.ClinicPortalAccess, policy =>
     {
         policy.RequireAuthenticatedUser();
@@ -278,7 +309,9 @@ builder.Services.Configure<OutboxOptions>(builder.Configuration.GetSection("Outb
 builder.Services.Configure<ReminderOptions>(builder.Configuration.GetSection("Reminders"));
 builder.Services.Configure<NotificationProvidersOptions>(builder.Configuration.GetSection("Notifications"));
 
-builder.Services.AddHttpClient("ClinicWebhookClient");
+builder.Services.AddHttpClient("ClinicWebhookClient")
+    .ConfigurePrimaryHttpMessageHandler(() =>
+        UrlSecurityValidator.CreateSsrfSafeHandler(allowHttpLocalhost: builder.Environment.IsDevelopment()));
 builder.Services.AddHttpClient("NotificationChannelClient", c => c.Timeout = TimeSpan.FromSeconds(12));
 builder.Services.AddSingleton<IJordanTimeProvider, JordanTimeService>();
 builder.Services.AddSingleton<IPasswordSecurityService, PasswordSecurityService>();
@@ -333,7 +366,7 @@ builder.Services.AddCors(options =>
 var app = builder.Build();
 
 var autoMigrate = app.Configuration.GetValue<bool>("Database:AutoMigrateOnStartup", app.Environment.IsDevelopment());
-var seedOnStartup = app.Configuration.GetValue<bool>("Database:SeedOnStartup", app.Environment.IsDevelopment());
+var seedOnStartup = app.Environment.IsDevelopment() && app.Configuration.GetValue<bool>("Database:SeedOnStartup", true);
 
 if (autoMigrate || seedOnStartup)
 {
@@ -419,6 +452,13 @@ if (!app.Environment.IsDevelopment())
     app.UseHsts();
 }
 
+if (app.Environment.IsProduction())
+{
+    app.UseHttpsRedirection();
+}
+
+app.UseForwardedHeaders();
+
 // Security Headers Middleware
 app.Use(async (ctx, next) =>
 {
@@ -427,10 +467,16 @@ app.Use(async (ctx, next) =>
     ctx.Response.Headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
     ctx.Response.Headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
     ctx.Response.Headers["X-Permitted-Cross-Domain-Policies"] = "none";
+    ctx.Response.Headers["Content-Security-Policy"] =
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; font-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
     var path = ctx.Request.Path.Value ?? string.Empty;
     if (path.StartsWith("/api/v1/auth", StringComparison.OrdinalIgnoreCase) ||
-        path.StartsWith("/api/v1/admin", StringComparison.OrdinalIgnoreCase))
+        path.StartsWith("/api/v1/admin", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith("/api/v1/portal", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith("/api/v1/patient", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith("/api/v1/integration", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith("/api/v1/appointments", StringComparison.OrdinalIgnoreCase))
     {
         ctx.Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
         ctx.Response.Headers["Pragma"] = "no-cache";
@@ -443,9 +489,9 @@ app.MapGet("/api/v1/health/db", async (AppDbContext db, CancellationToken ct) =>
 {
     var canConnect = await db.Database.CanConnectAsync(ct);
     return canConnect
-        ? Results.Ok(new { status = "healthy", provider = db.Database.ProviderName, database = db.Database.GetDbConnection().Database })
-        : Results.Problem("Cannot connect to SQL Server database.", statusCode: StatusCodes.Status503ServiceUnavailable);
-});
+        ? Results.Ok(new { status = "healthy" })
+        : Results.Json(new { status = "unhealthy" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+}).AllowAnonymous();
 
 if (app.Environment.IsDevelopment())
 {

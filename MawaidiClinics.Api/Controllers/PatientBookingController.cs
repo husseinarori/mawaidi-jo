@@ -34,6 +34,7 @@ public class PatientBookingController : ControllerBase
         _audit = audit;
     }
 
+    [AllowAnonymous]
     [HttpGet("locations")]
     public async Task<ActionResult<List<CityAreaDto>>> GetLocations(CancellationToken ct)
     {
@@ -47,6 +48,7 @@ public class PatientBookingController : ControllerBase
         return Ok(items);
     }
 
+    [AllowAnonymous]
     [HttpGet("specialties")]
     public async Task<ActionResult<List<SpecialtyDto>>> GetSpecialties(CancellationToken ct)
     {
@@ -59,6 +61,7 @@ public class PatientBookingController : ControllerBase
         return Ok(items);
     }
 
+    [AllowAnonymous]
     [HttpGet("clinics")]
     public async Task<ActionResult<List<ClinicSummaryDto>>> GetClinics(
         [FromQuery] string? governorate,
@@ -126,6 +129,10 @@ public class PatientBookingController : ControllerBase
             var safeSize = Math.Clamp(pageSize ?? 20, 1, 100);
             result = result.Skip((safePage - 1) * safeSize).Take(safeSize).ToList();
         }
+        else if (result.Count > 200)
+        {
+            result = result.Take(200).ToList();
+        }
 
         return Ok(result);
     }
@@ -161,6 +168,7 @@ public class PatientBookingController : ControllerBase
         );
     }
 
+    [AllowAnonymous]
     [HttpGet("clinics/{clinicId:int}")]
     public async Task<IActionResult> GetClinicDetails(int clinicId, CancellationToken ct)
     {
@@ -256,6 +264,7 @@ public class PatientBookingController : ControllerBase
         });
     }
 
+    [AllowAnonymous]
     [HttpGet("doctors/{doctorId:int}")]
     public async Task<IActionResult> GetDoctorDetails(int doctorId, CancellationToken ct)
     {
@@ -311,6 +320,7 @@ public class PatientBookingController : ControllerBase
         });
     }
 
+    [AllowAnonymous]
     [HttpGet("clinics/{clinicId:int}/doctors")]
     public async Task<ActionResult<List<DoctorDto>>> GetClinicDoctors(
         int clinicId,
@@ -320,7 +330,7 @@ public class PatientBookingController : ControllerBase
         var query = _db.Doctors
             .Include(d => d.Clinic)
             .Include(d => d.Specialty)
-            .Where(d => d.ClinicId == clinicId && d.IsActive);
+            .Where(d => d.ClinicId == clinicId && d.IsActive && d.Clinic != null && d.Clinic.IsActive);
 
         if (specialtyId.HasValue && specialtyId.Value > 0)
             query = query.Where(d => d.SpecialtyId == specialtyId.Value);
@@ -342,6 +352,7 @@ public class PatientBookingController : ControllerBase
         return Ok(doctors);
     }
 
+    [AllowAnonymous]
     [EnableRateLimiting(MawaidiRateLimitPolicies.SlotsRead)]
     [HttpGet("doctors/{doctorId:int}/slots")]
     public async Task<ActionResult<List<TimeSlotDto>>> GetDoctorSlots(
@@ -360,7 +371,8 @@ public class PatientBookingController : ControllerBase
         if (doctor == null)
             return NotFound(new { message = "الطبيب غير موجود" });
 
-        int? durationOverride = durationMinutes;
+        // Ignore untrusted arbitrary durationMinutes; only derive duration from clinic treatment or doctor's configured duration
+        int? durationOverride = null;
         if (treatmentId.HasValue)
         {
             var treatment = await _db.ClinicTreatments
@@ -381,14 +393,42 @@ public class PatientBookingController : ControllerBase
         return Ok(slots);
     }
 
+    [AllowAnonymous]
     [EnableRateLimiting(MawaidiRateLimitPolicies.BookingWrite)]
     [HttpPost("appointments")]
     public async Task<ActionResult<AppointmentResponseDto>> CreateAppointment(
         [FromBody] CreateAppointmentRequest request,
         CancellationToken ct)
     {
+        int? patientAccountId = null;
+        var isAuthPatient = false;
+        var effectiveRequest = request;
+
+        if (User.Identity?.IsAuthenticated == true &&
+            string.Equals(User.GetActorType(), SecurityActorTypes.Patient, StringComparison.Ordinal))
+        {
+            var claimPhone = PhoneNormalizer.NormalizeJordanPhone(User.GetPatientPhone());
+            patientAccountId = int.TryParse(User.FindFirst("patientId")?.Value, out var pid) ? pid : null;
+            if (!string.IsNullOrWhiteSpace(claimPhone) && patientAccountId.HasValue)
+            {
+                isAuthPatient = true;
+                var submittedPhone = PhoneNormalizer.NormalizeJordanPhone(request.PatientPhone);
+                if (!string.IsNullOrWhiteSpace(submittedPhone) &&
+                    !string.Equals(submittedPhone, claimPhone, StringComparison.Ordinal))
+                {
+                    return Forbid();
+                }
+                effectiveRequest = request with { PatientPhone = claimPhone };
+            }
+        }
+
         var idempotencyKey = Request.Headers["X-Idempotency-Key"].FirstOrDefault();
-        var result = await _bookingTx.CreatePatientBookingAsync(request, ct, idempotencyKey);
+        var result = await _bookingTx.CreatePatientBookingAsync(
+            effectiveRequest,
+            ct,
+            idempotencyKey,
+            patientAccountId,
+            isAuthPatient);
         if (!result.Success)
         {
             return StatusCode(result.HttpStatusCode, new
@@ -426,12 +466,13 @@ public class PatientBookingController : ControllerBase
             return Forbid();
         }
 
+        var callerId = int.TryParse(User.FindFirst("patientId")?.Value, out var pid) ? (int?)pid : null;
         var items = await _db.Appointments
             .AsNoTracking()
             .Include(a => a.Clinic)
             .Include(a => a.Doctor)
                 .ThenInclude(d => d!.Specialty)
-            .Where(a => a.PatientPhone == callerPhone)
+            .Where(a => a.PatientPhone == callerPhone && (!a.PatientAccountId.HasValue || a.PatientAccountId == callerId))
             .ToListAsync(ct);
 
         var ordered = items
@@ -475,7 +516,9 @@ public class PatientBookingController : ControllerBase
         if (appt == null)
             return NotFound(new { message = "لم يتم العثور على حجز بهذا الرقم المرجعي" });
 
-        if (!string.Equals(appt.PatientPhone, callerPhone, StringComparison.Ordinal))
+        var callerId = int.TryParse(User.FindFirst("patientId")?.Value, out var pid) ? (int?)pid : null;
+        if (!string.Equals(appt.PatientPhone, callerPhone, StringComparison.Ordinal) ||
+            (appt.PatientAccountId.HasValue && appt.PatientAccountId != callerId))
         {
             if (_audit != null)
             {
@@ -513,7 +556,9 @@ public class PatientBookingController : ControllerBase
         if (appt == null)
             return NotFound(new { message = "لم يتم العثور على حجز بهذا الرقم المرجعي" });
 
-        if (!string.Equals(appt.PatientPhone, callerPhone, StringComparison.Ordinal))
+        var callerId = int.TryParse(User.FindFirst("patientId")?.Value, out var pid) ? (int?)pid : null;
+        if (!string.Equals(appt.PatientPhone, callerPhone, StringComparison.Ordinal) ||
+            (appt.PatientAccountId.HasValue && appt.PatientAccountId != callerId))
         {
             if (_audit != null)
             {
@@ -589,13 +634,15 @@ public class PatientBookingController : ControllerBase
         if (string.IsNullOrWhiteSpace(callerPhone))
             return Unauthorized();
 
-        var ownerPhone = await _db.Appointments
+        var callerId = int.TryParse(User.FindFirst("patientId")?.Value, out var pid) ? (int?)pid : null;
+        var owner = await _db.Appointments
             .AsNoTracking()
             .Where(a => a.BookingReference == reference)
-            .Select(a => a.PatientPhone)
+            .Select(a => new { a.PatientPhone, a.PatientAccountId })
             .FirstOrDefaultAsync(ct);
 
-        if (ownerPhone != null && !string.Equals(ownerPhone, callerPhone, StringComparison.Ordinal))
+        if (owner != null && (!string.Equals(owner.PatientPhone, callerPhone, StringComparison.Ordinal) ||
+            (owner.PatientAccountId.HasValue && owner.PatientAccountId != callerId)))
         {
             if (_audit != null)
             {
@@ -628,13 +675,15 @@ public class PatientBookingController : ControllerBase
         if (string.IsNullOrWhiteSpace(callerPhone))
             return Unauthorized();
 
-        var ownerPhone = await _db.Appointments
+        var callerId = int.TryParse(User.FindFirst("patientId")?.Value, out var pid) ? (int?)pid : null;
+        var owner = await _db.Appointments
             .AsNoTracking()
             .Where(a => a.BookingReference == reference)
-            .Select(a => a.PatientPhone)
+            .Select(a => new { a.PatientPhone, a.PatientAccountId })
             .FirstOrDefaultAsync(ct);
 
-        if (ownerPhone != null && !string.Equals(ownerPhone, callerPhone, StringComparison.Ordinal))
+        if (owner != null && (!string.Equals(owner.PatientPhone, callerPhone, StringComparison.Ordinal) ||
+            (owner.PatientAccountId.HasValue && owner.PatientAccountId != callerId)))
         {
             if (_audit != null)
             {

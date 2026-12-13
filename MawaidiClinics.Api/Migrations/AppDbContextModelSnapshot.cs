@@ -62,6 +62,9 @@ namespace MawaidiClinics.Api.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
 
+                    b.Property<int?>("PatientAccountId")
+                        .HasColumnType("int");
+
                     b.Property<string>("PatientName")
                         .IsRequired()
                         .HasMaxLength(150)
@@ -108,6 +111,9 @@ namespace MawaidiClinics.Api.Migrations
 
                     b.HasIndex("CreatedAt")
                         .HasDatabaseName("IX_Appointments_CreatedAt");
+
+                    b.HasIndex("PatientAccountId")
+                        .HasDatabaseName("IX_Appointments_PatientAccountId");
 
                     b.HasIndex("PatientPhone", "AppointmentDate")
                         .HasDatabaseName("IX_Appointments_PatientPhone_Date");
@@ -444,6 +450,10 @@ namespace MawaidiClinics.Api.Migrations
                         .HasMaxLength(120)
                         .HasColumnType("nvarchar(120)");
 
+                    b.Property<string>("ApiKeyHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
                     b.Property<bool>("AutoApproveBookings")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bit")
@@ -521,6 +531,11 @@ namespace MawaidiClinics.Api.Migrations
 
                     b.HasIndex("ApiKey")
                         .IsUnique();
+
+                    b.HasIndex("ApiKeyHash")
+                        .IsUnique()
+                        .HasDatabaseName("UX_Clinics_ApiKeyHash")
+                        .HasFilter("[ApiKeyHash] IS NOT NULL");
 
                     b.HasIndex("ClinicCode")
                         .IsUnique();
@@ -1253,9 +1268,16 @@ namespace MawaidiClinics.Api.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("MawaidiClinics.Api.Models.PatientAccount", "PatientAccount")
+                        .WithMany()
+                        .HasForeignKey("PatientAccountId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("Clinic");
 
                     b.Navigation("Doctor");
+
+                    b.Navigation("PatientAccount");
                 });
 
             modelBuilder.Entity("MawaidiClinics.Api.Models.AppointmentStatusHistory", b =>

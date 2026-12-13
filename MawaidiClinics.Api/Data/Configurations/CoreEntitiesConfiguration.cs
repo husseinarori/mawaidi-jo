@@ -53,6 +53,7 @@ public class ClinicConfiguration : IEntityTypeConfiguration<Clinic>
         builder.Property(c => c.Rating).HasDefaultValue(4.8);
         builder.Property(c => c.IsActive).HasDefaultValue(true);
         builder.Property(c => c.ApiKey).IsRequired().HasMaxLength(120);
+        builder.Property(c => c.ApiKeyHash).HasMaxLength(64);
         builder.Property(c => c.WebhookUrl).HasMaxLength(500);
         builder.Property(c => c.WebhookSecret).IsRequired().HasMaxLength(128);
         builder.Property(c => c.CreatedAt).HasColumnType("datetime2");
@@ -64,6 +65,10 @@ public class ClinicConfiguration : IEntityTypeConfiguration<Clinic>
 
         builder.HasIndex(c => c.ClinicCode).IsUnique();
         builder.HasIndex(c => c.ApiKey).IsUnique();
+        builder.HasIndex(c => c.ApiKeyHash)
+            .IsUnique()
+            .HasFilter("[ApiKeyHash] IS NOT NULL")
+            .HasDatabaseName("UX_Clinics_ApiKeyHash");
         builder.HasIndex(c => new { c.CityAreaId, c.IsActive })
             .HasDatabaseName("IX_Clinics_CityAreaId_IsActive");
         builder.HasIndex(c => new { c.IsActive, c.Rating })

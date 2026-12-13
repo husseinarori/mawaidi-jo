@@ -1,4 +1,5 @@
-﻿using System.Security.Cryptography;
+﻿#if DEBUG
+using System.Security.Cryptography;
 using System.Text;
 using MawaidiClinics.Api.Data;
 using MawaidiClinics.Api.Models;
@@ -73,3 +74,4 @@ public class MockClinicReceiverController : ControllerBase
         return Convert.ToHexString(hmac.ComputeHash(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
     }
 }
+#endif

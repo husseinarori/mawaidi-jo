@@ -134,10 +134,11 @@ public sealed class AuditLogService : IAuditLogService
         var http = _httpContextAccessor.HttpContext;
         var correlationId = http?.TraceIdentifier
             ?? ActivityIdFallback();
-        if (http?.Request.Headers.TryGetValue("X-Correlation-ID", out var headerCid) == true &&
-            !string.IsNullOrWhiteSpace(headerCid.ToString()))
+        if (http?.Request.Headers.TryGetValue("X-Correlation-ID", out var headerCid) == true)
         {
-            correlationId = headerCid.ToString().Trim();
+            var candidateCid = headerCid.ToString().Trim();
+            if (System.Text.RegularExpressions.Regex.IsMatch(candidateCid, @"^[A-Za-z0-9\-_.:]{1,64}$"))
+                correlationId = candidateCid;
         }
 
         var ip = http?.Connection.RemoteIpAddress?.ToString();

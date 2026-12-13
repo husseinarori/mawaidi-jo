@@ -359,7 +359,7 @@ INNER JOIN cte ON o.Id = cte.Id;";
         catch (Exception ex)
         {
             msg.RetryCount += 1;
-            msg.LastError = TrimError(ex.Message);
+            msg.LastError = SanitizeError(ex);
             if (msg.RetryCount >= Math.Max(1, maxRetries))
             {
                 msg.Status = OutboxStatus.Failed;
@@ -455,6 +455,16 @@ INNER JOIN cte ON o.Id = cte.Id;";
 
     private static string TrimError(string message)
         => message.Length > 980 ? message[..980] : message;
+
+    private static string SanitizeError(Exception ex)
+    {
+        var raw = (ex.Message ?? string.Empty).Replace("\r", " ").Replace("\n", " ");
+        // Redact internal/external URLs, bearer tokens, or query credentials before persisting to OutboxMessages.LastError
+        raw = System.Text.RegularExpressions.Regex.Replace(raw, @"https?://[^\s]+", "[url-redacted]", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        raw = System.Text.RegularExpressions.Regex.Replace(raw, @"(bearer|token|secret|key|password)\s*[:=]\s*[^\s,;]+", "$1=[redacted]", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (raw.Length > 220) raw = raw[..220];
+        return TrimError($"DeliveryFailed ({ex.GetType().Name}): {raw}");
+    }
 
     private static void AddParam(IDbCommand cmd, string name, DbType type, object value)
     {

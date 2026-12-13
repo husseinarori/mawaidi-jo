@@ -714,4 +714,336 @@ public class SecurityAuthRbacAndMultiTenantTests
         });
         Assert.Equal(HttpStatusCode.TooManyRequests, booking429.StatusCode);
     }
+
+    [Fact]
+    public async Task Phase6_SsrfAndUnsafeUrlValidation_BlocksInternalAndNonHttps_AndAllowsOfficialMaps()
+    {
+        var world = await PrepareSecurityWorldAsync();
+        await using var factory = new MawaidiSecurityWebFactory();
+        using var client = factory.CreateClient();
+
+        // Authenticate ClinicOwner A
+        var loginRes = await client.PostAsJsonAsync("/api/v1/auth/clinic-login", new
+        {
+            usernameOrEmail = "ownerA",
+            password = "OwnerA@123"
+        });
+        loginRes.EnsureSuccessStatusCode();
+        var ownerToken = (await loginRes.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString()!;
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", ownerToken);
+
+        // 1. Reject SSRF webhook URLs (metadata IP, loopback, RFC1918, non-HTTPS, userinfo)
+        foreach (var badWebhook in new[]
+        {
+            "http://169.254.169.254/latest/meta-data/",
+            "https://127.0.0.1/hook",
+            "https://10.0.0.5/internal",
+            "https://192.168.1.10/admin",
+            "http://webhook.example.org/plain",
+            "https://user:pass@webhook.example.org/auth"
+        })
+        {
+            var r = await client.PutAsJsonAsync("/api/v1/portal/settings", new
+            {
+                autoApproveBookings = true,
+                googleMapsUrl = (string?)null,
+                webhookUrl = badWebhook
+            });
+            Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+        }
+
+        // 2. Reject javascript: / phishing GoogleMapsUrl & javascript: PhotoUrl
+        foreach (var badMap in new[]
+        {
+            "javascript:alert(1)",
+            "http://maps.google.com/?q=Amman",
+            "https://evil-phish.example/login"
+        })
+        {
+            var r = await client.PutAsJsonAsync("/api/v1/portal/settings", new
+            {
+                autoApproveBookings = true,
+                googleMapsUrl = badMap,
+                webhookUrl = (string?)null
+            });
+            Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+        }
+
+        // 3. Accept official https://maps.google.com URL and https:// external webhook
+        var okSettings = await client.PutAsJsonAsync("/api/v1/portal/settings", new
+        {
+            autoApproveBookings = true,
+            googleMapsUrl = "https://maps.google.com/?q=31.95,35.91",
+            webhookUrl = "https://hooks.clinic-example.jo/mawaidi"
+        });
+        Assert.Equal(HttpStatusCode.OK, okSettings.StatusCode);
+
+        // 4. Reject unsafe doctor PhotoUrl schemes
+        var badPhotoDoc = await client.PostAsJsonAsync("/api/v1/portal/doctors", new
+        {
+            specialtyId = 1,
+            fullNameAr = "د. صورة مرفوضة",
+            titleAr = "استشاري",
+            consultationFeeJod = 20,
+            slotDurationMinutes = 30,
+            photoUrl = "javascript:alert(1)"
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, badPhotoDoc.StatusCode);
+
+        // 5. Direct UrlSecurityValidator IP / SSRF checks
+        Assert.False(UrlSecurityValidator.ValidateWebhookUrl("https://169.254.169.254/latest").IsValid);
+        Assert.True(UrlSecurityValidator.IsBlockedIpAddress(System.Net.IPAddress.Parse("169.254.169.254")));
+        Assert.True(UrlSecurityValidator.IsBlockedIpAddress(System.Net.IPAddress.Parse("10.1.2.3")));
+        Assert.True(UrlSecurityValidator.IsBlockedIpAddress(System.Net.IPAddress.Parse("127.0.0.1")));
+    }
+
+    [Fact]
+    public async Task Phase6_ApiKeyHashing_MustChangePassword_BlocklistNormalization_And_BookingDurationHardening()
+    {
+        var world = await PrepareSecurityWorldAsync();
+        await using var factory = new MawaidiSecurityWebFactory();
+        using var client = factory.CreateClient();
+
+        // 1. Legacy ApiKey transparently upgrades to SHA-256 hash on first integration auth, then rotates
+        client.DefaultRequestHeaders.Add("X-API-Key", "api_key_a_001");
+        var intProf = await client.GetAsync("/api/v1/integration/profile");
+        Assert.Equal(HttpStatusCode.OK, intProf.StatusCode);
+
+        await using (var verifyDb = CreateSqlServerContext())
+        {
+            var c = await verifyDb.Clinics.FirstAsync(x => x.Id == world.ClinicAId);
+            Assert.NotNull(c.ApiKeyHash);
+            Assert.Equal(TokenAndSessionService.ComputeSha256Hex("api_key_a_001"), c.ApiKeyHash);
+            Assert.DoesNotContain("api_key_a_001", c.ApiKey);
+        }
+
+        var rotateKeyRes = await client.PostAsync("/api/v1/integration/rotate-api-key", null);
+        Assert.Equal(HttpStatusCode.OK, rotateKeyRes.StatusCode);
+        var rotatedKey = (await rotateKeyRes.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("apiKey").GetString()!;
+
+        // Old key must fail, new key must succeed
+        client.DefaultRequestHeaders.Remove("X-API-Key");
+        client.DefaultRequestHeaders.Add("X-API-Key", "api_key_a_001");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/integration/profile")).StatusCode);
+        client.DefaultRequestHeaders.Remove("X-API-Key");
+        client.DefaultRequestHeaders.Add("X-API-Key", rotatedKey);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/integration/profile")).StatusCode);
+        client.DefaultRequestHeaders.Remove("X-API-Key");
+
+        // 2. Booking ignores arbitrary DurationMinutes = 240 and strips notes on unauth idempotency replay
+        var idemKey = $"sec-test-{Guid.NewGuid():N}";
+        var bookReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/appointments")
+        {
+            Content = JsonContent.Create(new
+            {
+                clinicId = world.ClinicBId,
+                doctorId = world.DoctorBId,
+                patientName = "مريض التلاعب",
+                patientPhone = "0796661122",
+                visitType = 1,
+                patientNotes = "ملاحظة سرية خاصة",
+                appointmentDate = world.FutureWorkingDate.ToString("yyyy-MM-dd"),
+                startTime = "11:00:00",
+                durationMinutes = 240
+            })
+        };
+        bookReq.Headers.Add("X-Idempotency-Key", idemKey);
+        var bookRes = await client.SendAsync(bookReq);
+        Assert.Equal(HttpStatusCode.Created, bookRes.StatusCode);
+        var booked = await bookRes.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("11:00", booked.GetProperty("startTime").GetString());
+        Assert.Equal("11:30", booked.GetProperty("endTime").GetString()); // Strictly doctor's 30m, NOT 240m!
+
+        // Replay with mismatched patientName rejects with 409; matching unauth replay strips PatientNotes
+        var mismatchReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/appointments")
+        {
+            Content = JsonContent.Create(new
+            {
+                clinicId = world.ClinicBId,
+                doctorId = world.DoctorBId,
+                patientName = "مستخدم آخر",
+                patientPhone = "0796661122",
+                visitType = 1,
+                appointmentDate = world.FutureWorkingDate.ToString("yyyy-MM-dd"),
+                startTime = "11:00:00"
+            })
+        };
+        mismatchReq.Headers.Add("X-Idempotency-Key", idemKey);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.SendAsync(mismatchReq)).StatusCode);
+
+        var replayReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/appointments")
+        {
+            Content = JsonContent.Create(new
+            {
+                clinicId = world.ClinicBId,
+                doctorId = world.DoctorBId,
+                patientName = "مريض التلاعب",
+                patientPhone = "0796661122",
+                visitType = 1,
+                appointmentDate = world.FutureWorkingDate.ToString("yyyy-MM-dd"),
+                startTime = "11:00:00"
+            })
+        };
+        replayReq.Headers.Add("X-Idempotency-Key", idemKey);
+        var replayRes = await client.SendAsync(replayReq);
+        Assert.Equal(HttpStatusCode.OK, replayRes.StatusCode);
+        var replayBody = await replayRes.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(JsonValueKind.Null, replayBody.GetProperty("patientNotes").ValueKind);
+
+        // 3. Blocklist normalizes +962798881122 so booking with 0798881122 is blocked
+        var ownerLogin = await client.PostAsJsonAsync("/api/v1/auth/clinic-login", new { usernameOrEmail = "ownerA", password = "OwnerA@123" });
+        var ownerTok = (await ownerLogin.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString()!;
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", ownerTok);
+        var blockRes = await client.PostAsJsonAsync("/api/v1/portal/blocked-patients", new { patientPhone = "+962 79-888-1122", reasonAr = "حظر اختبار" });
+        Assert.Equal(HttpStatusCode.OK, blockRes.StatusCode);
+        client.DefaultRequestHeaders.Authorization = null;
+
+        var blockedBookRes = await client.PostAsJsonAsync("/api/v1/appointments", new
+        {
+            clinicId = world.ClinicAId,
+            doctorId = world.DoctorAId,
+            patientName = "محظور",
+            patientPhone = "0798881122",
+            visitType = 1,
+            appointmentDate = world.FutureWorkingDate.ToString("yyyy-MM-dd"),
+            startTime = "09:00:00"
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, blockedBookRes.StatusCode);
+
+        // 4. SuperAdmin with MustChangePassword=true cannot access /admin/clinics until password rotated
+        await using (var admDb = CreateSqlServerContext())
+        {
+            var adm = await admDb.SuperAdminAccounts.FirstAsync(a => a.Username == "secadmin");
+            adm.MustChangePassword = true;
+            await admDb.SaveChangesAsync();
+        }
+        var admLogin = await client.PostAsJsonAsync("/api/v1/auth/admin-login", new { username = "secadmin", password = "SuperAdmin@123" });
+        admLogin.EnsureSuccessStatusCode();
+        var admTok = (await admLogin.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString()!;
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", admTok);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/admin/clinics")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/api/v1/auth/change-password", new
+        {
+            currentPassword = "SuperAdmin@123",
+            newPassword = "SuperAdmin@New123"
+        })).StatusCode);
+
+        var admRelogin = await client.PostAsJsonAsync("/api/v1/auth/admin-login", new { username = "secadmin", password = "SuperAdmin@New123" });
+        admRelogin.EnsureSuccessStatusCode();
+        var newAdmTok = (await admRelogin.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString()!;
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", newAdmTok);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/admin/clinics")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Phase6_SecurityHeaders_HealthMinimality_And_WeatherForecastRemoved()
+    {
+        await PrepareSecurityWorldAsync();
+        await using var factory = new MawaidiSecurityWebFactory();
+        using var client = factory.CreateClient();
+
+        var healthRes = await client.GetAsync("/api/v1/health/db");
+        Assert.Equal(HttpStatusCode.OK, healthRes.StatusCode);
+        var healthJson = await healthRes.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("SqlServer", healthJson, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("MawaidiDB", healthJson, StringComparison.OrdinalIgnoreCase);
+        Assert.True(healthRes.Headers.Contains("Content-Security-Policy"));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/WeatherForecast")).StatusCode);
+        var admLogin = await client.PostAsJsonAsync("/api/v1/auth/admin-login", new { username = "secadmin", password = "SuperAdmin@123" });
+        admLogin.EnsureSuccessStatusCode();
+        var admTok = (await admLogin.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString()!;
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", admTok);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/WeatherForecast")).StatusCode);
+        client.DefaultRequestHeaders.Authorization = null;
+
+        var portalApptRes = await client.GetAsync("/api/v1/portal/appointments");
+        Assert.Equal(HttpStatusCode.Unauthorized, portalApptRes.StatusCode);
+        Assert.Contains("no-store", portalApptRes.Headers.CacheControl?.ToString() ?? string.Empty);
+    }
+
+    [Fact]
+    public async Task Phase7_ClinicPortalAndSuperAdmin_SettingsCapacity_DisableClinicSessionRevoke_And_StaticPortalsWork()
+    {
+        var world = await PrepareSecurityWorldAsync();
+        await using var factory = new MawaidiSecurityWebFactory();
+        using var client = factory.CreateClient();
+
+        // 1. Static portal pages & JS assets serve with CSP and no-store cache headers
+        var portalHtmlRes = await client.GetAsync("/clinic-portal.html");
+        Assert.Equal(HttpStatusCode.OK, portalHtmlRes.StatusCode);
+        Assert.Contains("no-store", portalHtmlRes.Headers.CacheControl?.ToString() ?? string.Empty);
+        var portalHtml = await portalHtmlRes.Content.ReadAsStringAsync();
+        Assert.Contains("setMaxPerHour", portalHtml);
+        Assert.Contains("changePasswordModal", portalHtml);
+
+        var portalJsRes = await client.GetAsync("/js/clinic-portal-app.js");
+        Assert.Equal(HttpStatusCode.OK, portalJsRes.StatusCode);
+        var portalJs = await portalJsRes.Content.ReadAsStringAsync();
+        Assert.Contains("tel:${cleaned}", portalJs);
+        Assert.Contains("178.104.126.99:3951", portalJs);
+
+        var adminHtmlRes = await client.GetAsync("/super-admin.html");
+        Assert.Equal(HttpStatusCode.OK, adminHtmlRes.StatusCode);
+        Assert.Contains("no-store", adminHtmlRes.Headers.CacheControl?.ToString() ?? string.Empty);
+        var adminHtml = await adminHtmlRes.Content.ReadAsStringAsync();
+        Assert.Contains("adminPwdModal", adminHtml);
+        Assert.Contains("sec-security", adminHtml);
+        Assert.Contains("tel:${escapeHtml(cleaned)}", adminHtml);
+
+        // 2. Receptionist denied on ClinicOwner-only settings update (403); Owner updates MaxPatientsPerHour cleanly
+        var recepLogin = await client.PostAsJsonAsync("/api/v1/portal/login", new { usernameOrEmail = "recepA", password = "RecepA@123" });
+        recepLogin.EnsureSuccessStatusCode();
+        var recepTok = (await recepLogin.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString()!;
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", recepTok);
+        var recepSetRes = await client.PutAsJsonAsync("/api/v1/portal/settings", new { autoApproveBookings = true, maxPatientsPerHour = 8 });
+        Assert.Equal(HttpStatusCode.Forbidden, recepSetRes.StatusCode);
+
+        var ownerLogin = await client.PostAsJsonAsync("/api/v1/portal/login", new { usernameOrEmail = "ownerA", password = "OwnerA@123" });
+        ownerLogin.EnsureSuccessStatusCode();
+        var ownerTok = (await ownerLogin.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString()!;
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", ownerTok);
+
+        var ownerSetRes = await client.PutAsJsonAsync("/api/v1/portal/settings", new { autoApproveBookings = true, maxPatientsPerHour = 7 });
+        ownerSetRes.EnsureSuccessStatusCode();
+        var ownerSetJson = await ownerSetRes.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(7, ownerSetJson.GetProperty("maxPatientsPerHour").GetInt32());
+
+        var dashJson = await client.GetFromJsonAsync<JsonElement>("/api/v1/portal/dashboard");
+        Assert.Equal(7, dashJson.GetProperty("maxPatientsPerHour").GetInt32());
+        Assert.True(dashJson.GetProperty("autoApproveBookings").GetBoolean());
+
+        // 3. SuperAdmin PUT /admin/clinics/{id} with isActive=false immediately revokes ClinicA sessions & exposes admins + audit-logs
+        var admLogin = await client.PostAsJsonAsync("/api/v1/auth/admin-login", new { username = "secadmin", password = "SuperAdmin@123" });
+        admLogin.EnsureSuccessStatusCode();
+        var admTok = (await admLogin.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString()!;
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", admTok);
+
+        var clinicsList = await client.GetFromJsonAsync<JsonElement>("/api/v1/admin/clinics");
+        var clinicAItem = clinicsList.EnumerateArray().First(c => c.GetProperty("id").GetInt32() == world.ClinicAId);
+        var cityAreaId = clinicAItem.GetProperty("cityAreaId").GetInt32();
+
+        var disablePutRes = await client.PutAsJsonAsync($"/api/v1/admin/clinics/{world.ClinicAId}", new
+        {
+            nameAr = "عيادة ألف",
+            nameEn = "Clinic A",
+            bioAr = "A",
+            cityAreaId,
+            addressAr = "عمان A",
+            phone = "0791111111",
+            maxPatientsPerHour = 7,
+            autoApproveBookings = true,
+            isActive = false
+        });
+        disablePutRes.EnsureSuccessStatusCode();
+
+        var adminsRes = await client.GetAsync("/api/v1/admin/admins");
+        Assert.Equal(HttpStatusCode.OK, adminsRes.StatusCode);
+        var auditRes = await client.GetAsync("/api/v1/admin/audit-logs?page=1&pageSize=20");
+        Assert.Equal(HttpStatusCode.OK, auditRes.StatusCode);
+
+        // OwnerA's previously issued JWT must now be rejected (401) immediately after disabling clinic via PUT
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", ownerTok);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/portal/dashboard")).StatusCode);
+    }
 }

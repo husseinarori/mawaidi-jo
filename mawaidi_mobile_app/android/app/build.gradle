@@ -5,6 +5,14 @@ plugins {
     id "dev.flutter.flutter-gradle-plugin"
 }
 
+import java.util.Properties
+
+def keystoreProperties = new Properties()
+def keystorePropertiesFile = rootProject.file("key.properties")
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
+}
+
 android {
     namespace = "jo.mawaidi.mawaidi_mobile_app"
     compileSdk = 36
@@ -26,12 +34,39 @@ android {
         targetSdk = 36
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["usesCleartextTraffic"] = project.hasProperty("ALLOW_CLEARTEXT_HTTP") ? "true" : "false"
+    }
+
+    signingConfigs {
+        if (keystorePropertiesFile.exists()) {
+            release {
+                storeFile file(keystoreProperties.getProperty("storeFile"))
+                storePassword keystoreProperties.getProperty("storePassword")
+                keyAlias keystoreProperties.getProperty("keyAlias")
+                keyPassword keystoreProperties.getProperty("keyPassword")
+            }
+        }
     }
 
     buildTypes {
-        release {
-            signingConfig = signingConfigs.debug
+        debug {
+            manifestPlaceholders["usesCleartextTraffic"] = "true"
         }
+        release {
+            if (keystorePropertiesFile.exists()) {
+                signingConfig = signingConfigs.release
+            } else if (project.hasProperty("DEV_ALLOW_DEBUG_SIGNING")) {
+                signingConfig = signingConfigs.debug
+            }
+        }
+    }
+}
+
+gradle.taskGraph.whenReady { taskGraph ->
+    if (!keystorePropertiesFile.exists() &&
+        !project.hasProperty("DEV_ALLOW_DEBUG_SIGNING") &&
+        taskGraph.allTasks.any { it.project == project && it.name.toLowerCase().contains("release") }) {
+        throw new GradleException("Release signing key.properties is missing. Provide android/key.properties for store builds or set ORG_GRADLE_PROJECT_DEV_ALLOW_DEBUG_SIGNING=true for local non-production testing.")
     }
 }
 

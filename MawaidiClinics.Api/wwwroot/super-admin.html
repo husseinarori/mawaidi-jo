@@ -294,6 +294,7 @@
           <button class="nav-btn" data-sec="appointments">جميع المواعيد</button>
           <button class="nav-btn" data-sec="webhooks">سجل الـ Webhooks</button>
           <button class="nav-btn" data-sec="outbox">Outbox والإشعارات</button>
+          <button class="nav-btn" data-sec="security">الأمان وحسابات الإدارة</button>
         </div>
       </div>
       <button class="btn btn-danger" id="logoutBtn">تسجيل الخروج</button>
@@ -303,10 +304,14 @@
       <div class="topbar">
         <div>
           <h3 id="pageTitle">نظرة عامة</h3>
-          <small style="color:var(--text-muted)">البيئة المحلية: http://localhost:5190</small>
+          <small id="activeEnvLabel" style="color:var(--text-muted)"></small>
         </div>
-        <button class="btn btn-soft btn-sm" id="refreshAllBtn">تحديث البيانات</button>
+        <div class="toolbar">
+          <button class="btn btn-soft btn-sm" id="openMyPwdBtn">تغيير كلمة المرور</button>
+          <button class="btn btn-soft btn-sm" id="refreshAllBtn">تحديث البيانات</button>
+        </div>
       </div>
+      <div id="adminBanner" class="error-msg" style="margin-bottom:14px;"></div>
 <section class="section active" id="sec-overview">
         <div class="stats-grid">
           <div class="stat-card"><div class="stat-label">إجمالي العيادات</div><div class="stat-val" id="stTotalClinics">0</div></div>
@@ -360,11 +365,11 @@
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;">
             <div>
               <label>العيادة</label>
-              <select id="docClinicSelect" onchange="loadDoctorsForAdminClinic()"></select>
+              <select id="docClinicSelect"></select>
             </div>
             <div>
-              <label>رقم التخصص (SpecialtyId)</label>
-              <input id="docSpecialtyId" type="number" value="1" min="1" />
+              <label>التخصص الطبي</label>
+              <select id="docSpecialtyId"></select>
             </div>
             <div>
               <label>اسم الطبيب الكامل (عربي)</label>
@@ -383,7 +388,7 @@
               <input id="docSlotMinutes" type="number" value="20" min="10" />
             </div>
           </div>
-          <button class="btn-primary" onclick="createDoctorAdmin()">إضافة الطبيب</button>
+          <button id="createDoctorAdminBtn" type="button" class="btn btn-primary" style="width:auto;margin-top:12px;">إضافة الطبيب</button>
           <span id="docActionMsg" style="margin-right:10px;font-weight:600;"></span>
         </div>
 
@@ -413,9 +418,9 @@
               <span id="selectedDoctorBadge" class="pill pill-ok" style="display:none;"></span>
             </div>
             <label>رقم الطبيب (Doctor ID)</label>
-            <input id="schedDoctorId" type="number" min="1" placeholder="مثال: 1" onchange="onManualDoctorIdChange(this.value)" />
+            <input id="schedDoctorId" type="number" min="1" placeholder="مثال: 1" />
             <label style="margin-top:8px;">اليوم</label>
-            <select id="schedDayOfWeek" onchange="onSchedDayChange()">
+            <select id="schedDayOfWeek">
               <option value="0">الأحد (Sunday)</option>
               <option value="1">الاثنين (Monday)</option>
               <option value="2">الثلاثاء (Tuesday)</option>
@@ -438,7 +443,7 @@
               <input id="schedIsWorking" type="checkbox" checked style="width:auto;" /> يوم عمل فعال
             </label>
             <div style="margin-top:12px;display:flex;align-items:center;flex-wrap:wrap;gap:8px;">
-              <button id="saveScheduleBtn" type="button" class="btn btn-primary" style="width:auto;" onclick="saveDoctorScheduleAdmin()">حفظ جدول الدوام</button>
+              <button id="saveScheduleBtn" type="button" class="btn btn-primary" style="width:auto;">حفظ جدول الدوام</button>
               <span id="schedSaveMsg" class="inline-feedback"></span>
             </div>
             <div id="doctorWeeklyScheduleWrap" style="margin-top:16px;"></div>
@@ -456,7 +461,7 @@
             <label style="margin-top:8px;">السبب (عربي)</label>
             <input id="offReason" type="text" placeholder="مثال: إجازة سنوية أو مؤتمر" />
             <div style="margin-top:12px;display:flex;align-items:center;flex-wrap:wrap;gap:8px;">
-              <button id="addTimeOffBtn" type="button" class="btn btn-primary" style="width:auto;" onclick="addDoctorTimeOffAdmin()">إضافة الإجازة</button>
+              <button id="addTimeOffBtn" type="button" class="btn btn-primary" style="width:auto;">إضافة الإجازة</button>
               <span id="offSaveMsg" class="inline-feedback"></span>
             </div>
             <div id="doctorLeavesWrap" style="margin-top:16px;"></div>
@@ -606,6 +611,94 @@
           </table>
         </div>
       </section>
+
+      <section class="section" id="sec-security">
+        <div class="card">
+          <div class="card-header">
+            <h3>حسابات المدير العام (Super Admin)</h3>
+            <div class="toolbar">
+              <button type="button" class="btn btn-danger btn-sm" id="adminLogoutAllBtn">إبطال جميع جلساتي</button>
+              <button type="button" class="btn btn-soft btn-sm" id="reloadAdminsBtn">تحديث</button>
+            </div>
+          </div>
+          <form id="createAdminForm" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:14px;">
+            <div>
+              <label>اسم المستخدم *</label>
+              <input type="text" id="newAdminUsername" required placeholder="sec_admin2" />
+            </div>
+            <div>
+              <label>الاسم الكامل *</label>
+              <input type="text" id="newAdminFullName" required placeholder="مدير النظام" />
+            </div>
+            <div>
+              <label>البريد الإلكتروني</label>
+              <input type="email" id="newAdminEmail" placeholder="admin@mawaidi.jo" />
+            </div>
+            <div>
+              <label>كلمة المرور الأولية *</label>
+              <input type="password" id="newAdminPassword" required placeholder="قوية (8+ أحرف وأرقام)" />
+            </div>
+            <div style="display:flex;align-items:flex-end;">
+              <button type="submit" class="btn btn-primary">إنشاء حساب إداري</button>
+            </div>
+          </form>
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>اسم المستخدم</th>
+                <th>الاسم الكامل</th>
+                <th>الحالة</th>
+                <th>تغيير كلمة المرور إجباري</th>
+                <th>آخر دخول</th>
+                <th>إجراء</th>
+              </tr>
+            </thead>
+            <tbody id="adminsBody"></tbody>
+          </table>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>إبطال جلسات مستخدم عيادة</h3>
+          </div>
+          <div class="toolbar">
+            <input type="number" id="revokeClinicUserIdInput" min="1" placeholder="رقم مستخدم العيادة (ClinicUserId)" />
+            <button type="button" class="btn btn-danger btn-sm" id="revokeClinicUserSessionsBtn">إبطال جميع جلسات المستخدم</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>سجل التدقيق الأمني (Audit Logs)</h3>
+            <div class="toolbar">
+              <input type="text" id="auditActionFilter" placeholder="تصفية بالإجراء (Action)..." />
+              <select id="auditResultFilter">
+                <option value="">كل النتائج</option>
+                <option value="Success">Success</option>
+                <option value="Failed">Failed</option>
+                <option value="Denied">Denied</option>
+                <option value="LockedOut">LockedOut</option>
+              </select>
+              <button type="button" class="btn btn-soft btn-sm" id="reloadAuditBtn">تحديث</button>
+            </div>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>التوقيت (UTC)</th>
+                <th>الفاعل</th>
+                <th>الإجراء</th>
+                <th>الكيان</th>
+                <th>النتيجة</th>
+                <th>CorrelationId</th>
+              </tr>
+            </thead>
+            <tbody id="auditLogsBody"></tbody>
+          </table>
+        </div>
+      </section>
     </main>
   </div>
 <div class="modal-backdrop" id="clinicModal">
@@ -693,13 +786,98 @@
     </div>
   </div>
 
+  <div class="modal-backdrop" id="adminPwdModal">
+    <div class="modal-card">
+      <div class="card-header">
+        <h3 id="adminPwdModalTitle">تغيير كلمة مرور المدير العام</h3>
+        <button type="button" class="btn btn-soft btn-sm" id="closeAdminPwdBtn">إغلاق</button>
+      </div>
+      <div id="adminPwdForceHint" style="display:none;margin-bottom:12px;padding:10px;border-radius:8px;background:var(--warn-bg);color:var(--warn-fg);font-size:13px;font-weight:600;">
+        يجب تغيير كلمة المرور الأولية قبل متابعة استخدام لوحة الإدارة.
+      </div>
+      <form id="adminPwdForm">
+        <div class="form-group">
+          <label>كلمة المرور الحالية</label>
+          <input type="password" id="adminCurPwd" autocomplete="current-password" required />
+        </div>
+        <div class="form-group">
+          <label>كلمة المرور الجديدة</label>
+          <input type="password" id="adminNewPwd" autocomplete="new-password" required />
+        </div>
+        <div class="form-group">
+          <label>تأكيد كلمة المرور الجديدة</label>
+          <input type="password" id="adminConfPwd" autocomplete="new-password" required />
+        </div>
+        <div class="error-msg" id="adminPwdError"></div>
+        <button type="submit" class="btn btn-primary" style="margin-top:10px;">تحديث كلمة المرور</button>
+      </form>
+    </div>
+  </div>
+
   <script>
-    const API_BASE = (window.location.protocol === "file:" ? "http://localhost:5190" : window.location.origin) + "/api/v1";
-    let token = sessionStorage.getItem("mawaidi_admin_token") || localStorage.getItem("mawaidi_admin_token") || "";
+    function resolveAdminServerOrigin() {
+      const defaultOrigin = window.location.protocol === "file:" ? "http://localhost:5190" : window.location.origin;
+      const allowOrigin = (raw) => {
+        try {
+          const u = new URL(String(raw || "").trim());
+          if (u.protocol === "https:") return u.origin;
+          if (u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.origin === "http://178.104.126.99:3951")) {
+            return u.origin;
+          }
+        } catch (_) {}
+        return "";
+      };
+      try {
+        const qp = new URLSearchParams(window.location.search).get("apiBase");
+        if (qp) {
+          const clean = allowOrigin(qp);
+          if (clean) {
+            sessionStorage.setItem("mawaidi_api_origin", clean);
+            return clean;
+          }
+        }
+        const stored = allowOrigin(sessionStorage.getItem("mawaidi_api_origin"));
+        if (stored) return stored;
+      } catch (_) {}
+      return defaultOrigin;
+    }
+
+    const ADMIN_ORIGIN = resolveAdminServerOrigin();
+    const API_BASE = `${ADMIN_ORIGIN}/api/v1`;
+    let token = sessionStorage.getItem("mawaidi_admin_token") || "";
     let refreshToken = sessionStorage.getItem("mawaidi_admin_refresh") || "";
     localStorage.removeItem("mawaidi_admin_token");
     let locationsCache = [];
+    let specialtiesCache = [];
+    const clinicsById = new Map();
     let adminRefreshInFlight = null;
+    let mustChangePwdMode = false;
+
+    const envLabelEl = document.getElementById("activeEnvLabel");
+    if (envLabelEl) envLabelEl.textContent = `الخادم المتصل: ${ADMIN_ORIGIN}`;
+
+    function showAdminMsg(msg, isErr = false) {
+      const banner = document.getElementById("adminBanner");
+      if (!banner) return;
+      if (!msg) {
+        banner.style.display = "none";
+        banner.textContent = "";
+        return;
+      }
+      banner.textContent = msg;
+      banner.style.background = isErr ? "var(--danger-bg)" : "var(--success-bg)";
+      banner.style.color = isErr ? "var(--danger-fg)" : "var(--success-fg)";
+      banner.style.display = "block";
+    }
+
+    function escapeHtml(val) {
+      return String(val ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
 
     function authHeaders() {
       return {
@@ -765,6 +943,7 @@ async function logout(sessionExpired = false) {
       const activeRef = refreshToken;
       token = "";
       refreshToken = "";
+      mustChangePwdMode = false;
       sessionStorage.removeItem("mawaidi_admin_token");
       sessionStorage.removeItem("mawaidi_admin_refresh");
       localStorage.removeItem("mawaidi_admin_token");
@@ -775,8 +954,29 @@ async function logout(sessionExpired = false) {
           body: JSON.stringify({ refreshToken: activeRef || null })
         }).catch(() => {});
       }
+      document.getElementById("adminPwdModal").style.display = "none";
       document.getElementById("appShell").style.display = "none";
       document.getElementById("loginView").style.display = "flex";
+      clinicsById.clear();
+      showAdminMsg("");
+      [
+        "recentApptsBody", "clinicsBody", "patientsBody", "appointmentsBody",
+        "webhooksBody", "providersStatusBody", "outboxBody", "adminDoctorsBody",
+        "adminsBody", "auditLogsBody"
+      ].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.innerHTML = "";
+      });
+      ["doctorWeeklyScheduleWrap", "doctorLeavesWrap"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.innerHTML = "";
+      });
+      ["stTotalClinics", "stActiveClinics", "stTotalAppts", "stFailedWh", "credsText"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = "-";
+      });
+      const credsBox = document.getElementById("generatedCredsBox");
+      if (credsBox) credsBox.style.display = "none";
     }
 
     document.getElementById("loginForm").addEventListener("submit", async (e) => {
@@ -801,6 +1001,10 @@ async function logout(sessionExpired = false) {
         refreshToken = data.refreshToken || "";
         sessionStorage.setItem("mawaidi_admin_token", token);
         if (refreshToken) sessionStorage.setItem("mawaidi_admin_refresh", refreshToken);
+        if (data.mustChangePassword) {
+          openAdminPwdModal(true);
+          return;
+        }
         showApp();
       } catch (err) {
         errEl.textContent = err.message;
@@ -837,13 +1041,13 @@ async function logout(sessionExpired = false) {
 
       if (requireSelection && !selectedGov) {
         govSel.innerHTML = `<option value="">-- اختر المحافظة --</option>` +
-          uniqueGovs.map(g => `<option value="${g}">${g}</option>`).join("");
+          uniqueGovs.map(g => `<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`).join("");
         govSel.value = "";
         resetAreaSelectLocked();
         return;
       }
 
-      govSel.innerHTML = uniqueGovs.map(g => `<option value="${g}">${g}</option>`).join("");
+      govSel.innerHTML = uniqueGovs.map(g => `<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`).join("");
       const targetGov = selectedGov && uniqueGovs.includes(selectedGov) ? selectedGov : uniqueGovs[0];
       if (targetGov) {
         govSel.value = targetGov;
@@ -861,7 +1065,7 @@ async function logout(sessionExpired = false) {
       const filtered = locationsCache.filter(l => l.governorateAr === gov);
       areaSel.disabled = false;
       areaSel.innerHTML = `<option value="">-- اختر المنطقة --</option>` +
-        filtered.map(l => `<option value="${l.id}">${l.areaAr}</option>`).join("");
+        filtered.map(l => `<option value="${Number(l.id)}">${escapeHtml(l.areaAr)}</option>`).join("");
 
       if (selectedAreaId && filtered.some(l => l.id === Number(selectedAreaId))) {
         areaSel.value = String(selectedAreaId);
@@ -877,26 +1081,36 @@ async function logout(sessionExpired = false) {
     async function showApp() {
       document.getElementById("loginView").style.display = "none";
       document.getElementById("appShell").style.display = "block";
-      locationsCache = await fetch(`${API_BASE}/locations`).then(r => r.json());
+      showAdminMsg("");
+      try {
+        locationsCache = await fetch(`${API_BASE}/locations`).then(r => r.ok ? r.json() : []);
+      } catch {
+        locationsCache = [];
+      }
       populateGovernorates(true);
       await loadOverview();
     }
 
     async function loadSection(sec) {
-      if (sec === "overview") await loadOverview();
-      if (sec === "clinics") await loadClinics();
-      if (sec === "doctors") await initDoctorsSection();
-      if (sec === "patients") await loadPatients();
-      if (sec === "appointments") await loadAppointments();
-      if (sec === "webhooks") await loadWebhooks();
-      if (sec === "outbox") await loadOutboxSection();
+      showAdminMsg("");
+      try {
+        if (sec === "overview") await loadOverview();
+        if (sec === "clinics") await loadClinics();
+        if (sec === "doctors") await initDoctorsSection();
+        if (sec === "patients") await loadPatients();
+        if (sec === "appointments") await loadAppointments();
+        if (sec === "webhooks") await loadWebhooks();
+        if (sec === "outbox") await loadOutboxSection();
+        if (sec === "security") await loadSecuritySection();
+      } catch (err) {
+        showAdminMsg(err.message || "تعذر تحميل القسم", true);
+      }
     }
 
     function renderAdminPhoneHtml(phone) {
       const cleaned = String(phone || "").replace(/[^\d+]/g, "").trim();
-      if (!cleaned) return phone || "—";
-      const safe = String(phone || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-      return `<a href="tel:${cleaned}" style="color:#0f766e;font-weight:700;text-decoration:none;direction:ltr;display:inline-block;" title="اتصال مباشر">${safe}</a>`;
+      if (!cleaned) return escapeHtml(phone || "—");
+      return `<a href="tel:${escapeHtml(cleaned)}" style="color:#0f766e;font-weight:700;text-decoration:none;direction:ltr;display:inline-block;" title="اتصال مباشر">${escapeHtml(phone)}</a>`;
     }
 
     async function loadOverview() {
@@ -907,44 +1121,78 @@ async function logout(sessionExpired = false) {
       document.getElementById("stFailedWh").textContent = data.failedWebhooks;
       document.getElementById("recentApptsBody").innerHTML = (data.recentAppointments || []).map(a => `
         <tr>
-          <td><strong>${a.bookingReference}</strong></td>
-          <td>${a.patientName}</td>
+          <td><strong>${escapeHtml(a.bookingReference)}</strong></td>
+          <td>${escapeHtml(a.patientName)}</td>
           <td>${renderAdminPhoneHtml(a.patientPhone)}</td>
-          <td>${a.clinicNameAr}</td>
-          <td>${a.appointmentDate} (${a.startTime})</td>
-          <td><span class="pill pill-ok">${a.statusLabelAr}</span></td>
+          <td>${escapeHtml(a.clinicNameAr)}</td>
+          <td>${escapeHtml(a.appointmentDate)} (${escapeHtml(a.startTime)})</td>
+          <td><span class="pill pill-ok">${escapeHtml(a.statusLabelAr)}</span></td>
         </tr>
       `).join("");
     }
 
     async function loadClinics() {
       const list = await apiFetch("/admin/clinics");
-      document.getElementById("clinicsBody").innerHTML = list.map(c => `
+      clinicsById.clear();
+      (Array.isArray(list) ? list : []).forEach(c => clinicsById.set(Number(c.id), c));
+      document.getElementById("clinicsBody").innerHTML = (Array.isArray(list) ? list : []).map(c => {
+        const cid = Number(c.id);
+        return `
         <tr>
-          <td><strong>${c.clinicCode}</strong></td>
-          <td>${c.nameAr}</td>
-          <td>${c.governorateAr} - ${c.areaAr}</td>
-          <td>${c.maxPatientsPerHour}</td>
+          <td><strong>${escapeHtml(c.clinicCode)}</strong></td>
+          <td>${escapeHtml(c.nameAr)}</td>
+          <td>${escapeHtml(c.governorateAr)} - ${escapeHtml(c.areaAr)}</td>
+          <td>${Number(c.maxPatientsPerHour) || 0}</td>
           <td>${c.autoApproveBookings ? "تلقائي" : "يدوي"}</td>
           <td><span class="pill ${c.isActive ? "pill-ok" : "pill-bad"}">${c.isActive ? "نشط" : "متوقف"}</span></td>
           <td>
-            <button class="btn btn-soft btn-sm" onclick='openEditClinic(${JSON.stringify(c).replace(/'/g, "&apos;")})'>تعديل</button>
-            <button class="btn btn-sm" style="background:var(--warn-bg);color:var(--warn-fg)" onclick="toggleClinic(${c.id})">${c.isActive ? "إيقاف" : "تفعيل"}</button>
-            <button class="btn btn-soft btn-sm" onclick="resetCreds(${c.id})">إعادة كلمة المرور</button>
+            <button type="button" class="btn btn-soft btn-sm js-edit-clinic" data-clinic-id="${cid}">تعديل</button>
+            <button type="button" class="btn btn-sm js-toggle-clinic" data-clinic-id="${cid}" style="background:var(--warn-bg);color:var(--warn-fg)">${c.isActive ? "إيقاف" : "تفعيل"}</button>
+            <button type="button" class="btn btn-soft btn-sm js-reset-creds" data-clinic-id="${cid}">إعادة كلمة المرور</button>
           </td>
-        </tr>
-      `).join("");
+        </tr>`;
+      }).join("");
     }
-function generateCredentials() {
-      const code = `CLN-${Math.floor(1001 + Math.random() * 8998)}`;
-      const pass = `Mwd@${Math.floor(100000 + Math.random() * 899999)}`;
+
+    document.getElementById("clinicsBody")?.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-clinic-id]");
+      if (!btn) return;
+      const cid = Number(btn.dataset.clinicId);
+      if (btn.classList.contains("js-edit-clinic")) {
+        const clinic = clinicsById.get(cid);
+        if (clinic) openEditClinic(clinic);
+      } else if (btn.classList.contains("js-toggle-clinic")) {
+        toggleClinic(cid);
+      } else if (btn.classList.contains("js-reset-creds")) {
+        resetCreds(cid);
+      }
+    });
+
+    function generateCredentials() {
+      const randBytes = new Uint32Array(2);
+      crypto.getRandomValues(randBytes);
+      const code = `CLN-${1000 + (randBytes[0] % 8999)}`;
+      const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$";
+      const pwBytes = new Uint8Array(12);
+      crypto.getRandomValues(pwBytes);
+      let suffix = "";
+      for (let i = 0; i < pwBytes.length; i++) {
+        suffix += chars[pwBytes[i] % chars.length];
+      }
+      const pass = `Mwd!${suffix}9a`;
       document.getElementById("clCode").value = code;
       document.getElementById("clPassword").value = pass;
     }
 
     document.getElementById("genCredsBtn").addEventListener("click", generateCredentials);
 
+    function closeClinicModal() {
+      document.getElementById("clinicForm").style.display = "block";
+      document.getElementById("clinicModal").style.display = "none";
+    }
+
     document.getElementById("openCreateClinicBtn").addEventListener("click", () => {
+      document.getElementById("clinicForm").style.display = "block";
       document.getElementById("clinicModalTitle").textContent = "إضافة عيادة جديدة";
       document.getElementById("clinicForm").reset();
       document.getElementById("editClinicId").value = "";
@@ -956,6 +1204,7 @@ function generateCredentials() {
     });
 
     function openEditClinic(c) {
+      document.getElementById("clinicForm").style.display = "block";
       document.getElementById("clinicModalTitle").textContent = `تعديل العيادة: ${c.nameAr}`;
       document.getElementById("editClinicId").value = c.id;
       document.getElementById("clNameAr").value = c.nameAr;
@@ -971,15 +1220,13 @@ function generateCredentials() {
       document.getElementById("clinicModal").style.display = "flex";
     }
 
-    document.getElementById("closeClinicModalBtn").addEventListener("click", () => {
-      document.getElementById("clinicModal").style.display = "none";
-    });
+    document.getElementById("closeClinicModalBtn").addEventListener("click", closeClinicModal);
 
     document.getElementById("clinicForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const areaVal = document.getElementById("clCityAreaId").value;
       if (!areaVal) {
-        alert("يرجى اختيار المحافظة ثم المنطقة أولاً");
+        showAdminMsg("يرجى اختيار المحافظة ثم المنطقة أولاً", true);
         return;
       }
 
@@ -994,19 +1241,25 @@ function generateCredentials() {
         phone: document.getElementById("clPhone").value.trim(),
         maxPatientsPerHour: Number(document.getElementById("clMaxHour").value),
         autoApproveBookings: document.getElementById("clAutoApprove").value === "true",
-        isActive: true
+        isActive: id ? (clinicsById.get(Number(id))?.isActive ?? true) : true
       };
 
-      if (!id) {
-        payload.clinicCode = document.getElementById("clCode").value.trim();
-        payload.initialPassword = document.getElementById("clPassword").value;
-        const created = await apiFetch("/admin/clinics", { method: "POST", body: JSON.stringify(payload) });
-        showCredsBox(created.clinicCode, created.initialPassword);
-        await loadClinics();
-      } else {
-        await apiFetch(`/admin/clinics/${id}`, { method: "PUT", body: JSON.stringify(payload) });
-        document.getElementById("clinicModal").style.display = "none";
-        await loadClinics();
+      try {
+        if (!id) {
+          payload.clinicCode = document.getElementById("clCode").value.trim();
+          payload.initialPassword = document.getElementById("clPassword").value;
+          const created = await apiFetch("/admin/clinics", { method: "POST", body: JSON.stringify(payload) });
+          showCredsBox(created.clinicCode, created.initialPassword);
+          showAdminMsg(`تم إنشاء العيادة ${created.clinicCode} بنجاح`);
+          await loadClinics();
+        } else {
+          await apiFetch(`/admin/clinics/${id}`, { method: "PUT", body: JSON.stringify(payload) });
+          closeClinicModal();
+          showAdminMsg("تم تحديث بيانات العيادة بنجاح");
+          await loadClinics();
+        }
+      } catch (err) {
+        showAdminMsg(err.message || "تعذر حفظ بيانات العيادة", true);
       }
     });
 
@@ -1022,68 +1275,95 @@ function generateCredentials() {
       alert("تم نسخ بيانات الدخول");
     });
 async function toggleClinic(id) {
-      await apiFetch(`/admin/clinics/${id}/toggle-active`, { method: "PATCH" });
-      await loadClinics();
+      try {
+        await apiFetch(`/admin/clinics/${id}/toggle-active`, { method: "PATCH" });
+        showAdminMsg("تم تحديث حالة العيادة بنجاح");
+        await loadClinics();
+      } catch (err) {
+        showAdminMsg(err.message || "تعذر تغيير حالة العيادة", true);
+      }
     }
 
     async function resetCreds(id) {
-      const res = await apiFetch(`/admin/clinics/${id}/reset-credentials`, { method: "POST" });
-      document.getElementById("clinicModalTitle").textContent = "كلمة مرور جديدة للعيادة";
-      document.getElementById("clinicForm").style.display = "none";
-      document.getElementById("clinicModal").style.display = "flex";
-      showCredsBox(res.clinicCode, res.newPassword);
-      document.getElementById("closeClinicModalBtn").onclick = () => {
-        document.getElementById("clinicForm").style.display = "block";
-        document.getElementById("clinicModal").style.display = "none";
-      };
+      try {
+        const res = await apiFetch(`/admin/clinics/${id}/reset-credentials`, { method: "POST" });
+        document.getElementById("clinicModalTitle").textContent = "كلمة مرور جديدة للعيادة";
+        document.getElementById("clinicForm").style.display = "none";
+        document.getElementById("clinicModal").style.display = "flex";
+        showCredsBox(res.clinicCode, res.newPassword);
+      } catch (err) {
+        showAdminMsg(err.message || "تعذر إعادة تعيين بيانات الدخول", true);
+      }
     }
 
     async function loadPatients() {
       const q = encodeURIComponent(document.getElementById("patientSearchInput").value.trim());
       const list = await apiFetch(`/admin/users?search=${q}`);
-      document.getElementById("patientsBody").innerHTML = list.map(p => `
+      document.getElementById("patientsBody").innerHTML = (Array.isArray(list) ? list : []).map(p => `
         <tr class="${p.isHighRisk ? "high-risk" : ""}">
           <td><strong>${renderAdminPhoneHtml(p.patientPhone)}</strong></td>
-          <td>${p.patientName}</td>
-          <td>${p.totalAppointments}</td>
-          <td>${p.completedCount}</td>
-          <td><span class="pill ${p.noShowCount >= 2 ? "pill-bad" : "pill-warn"}">${p.noShowCount}</span></td>
+          <td>${escapeHtml(p.patientName)}</td>
+          <td>${Number(p.totalAppointments) || 0}</td>
+          <td>${Number(p.completedCount) || 0}</td>
+          <td><span class="pill ${p.noShowCount >= 2 ? "pill-bad" : "pill-warn"}">${Number(p.noShowCount) || 0}</span></td>
           <td>${p.isBlocked ? '<span class="pill pill-bad">محظور</span>' : (p.isHighRisk ? '<span class="pill pill-warn">مخاطر عالية</span>' : '<span class="pill pill-ok">طبيعي</span>')}</td>
           <td>
             ${p.isBlocked
-              ? `<button class="btn btn-success btn-sm" onclick="unblockPatient('${encodeURIComponent(p.patientPhone)}')">فك الحظر</button>`
-              : `<button class="btn btn-danger btn-sm" onclick="blockPatient('${p.patientPhone}')">حظر</button>`}
+              ? `<button type="button" class="btn btn-success btn-sm js-unblock-patient" data-patient-phone="${escapeHtml(p.patientPhone)}">فك الحظر</button>`
+              : `<button type="button" class="btn btn-danger btn-sm js-block-patient" data-patient-phone="${escapeHtml(p.patientPhone)}">حظر</button>`}
           </td>
         </tr>
       `).join("");
     }
 
+    document.getElementById("patientsBody")?.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-patient-phone]");
+      if (!btn) return;
+      const phone = btn.dataset.patientPhone || "";
+      if (!phone) return;
+      if (btn.classList.contains("js-unblock-patient")) {
+        unblockPatient(encodeURIComponent(phone));
+      } else if (btn.classList.contains("js-block-patient")) {
+        blockPatient(phone);
+      }
+    });
+
     async function blockPatient(phone) {
-      await apiFetch("/admin/users/block", {
-        method: "POST",
-        body: JSON.stringify({ patientPhone: phone, reasonAr: "تجاوز حد عدم الحضور أو مخالفة" })
-      });
-      await loadPatients();
+      try {
+        await apiFetch("/admin/users/block", {
+          method: "POST",
+          body: JSON.stringify({ patientPhone: phone, reasonAr: "تجاوز حد عدم الحضور أو مخالفة" })
+        });
+        showAdminMsg("تم حظر رقم المريض بنجاح");
+        await loadPatients();
+      } catch (err) {
+        showAdminMsg(err.message || "تعذر حظر الرقم", true);
+      }
     }
 
     async function unblockPatient(encodedPhone) {
-      await apiFetch(`/admin/users/block/${encodedPhone}`, { method: "DELETE" });
-      await loadPatients();
+      try {
+        await apiFetch(`/admin/users/block/${encodedPhone}`, { method: "DELETE" });
+        showAdminMsg("تم فك حظر رقم المريض");
+        await loadPatients();
+      } catch (err) {
+        showAdminMsg(err.message || "تعذر فك الحظر", true);
+      }
     }
 
     async function loadAppointments() {
       const s = encodeURIComponent(document.getElementById("apptSearchInput").value.trim());
-      const st = document.getElementById("apptStatusFilter").value;
+      const st = encodeURIComponent(document.getElementById("apptStatusFilter").value);
       const list = await apiFetch(`/admin/appointments?search=${s}&status=${st}`);
-      document.getElementById("appointmentsBody").innerHTML = list.map(a => `
+      document.getElementById("appointmentsBody").innerHTML = (Array.isArray(list) ? list : []).map(a => `
         <tr>
-          <td><strong>${a.bookingReference}</strong></td>
-          <td>${a.clinicNameAr} — ${a.doctorNameAr}</td>
-          <td>${a.patientName} (${renderAdminPhoneHtml(a.patientPhone)})</td>
-          <td>${a.appointmentDate} ${a.startTime}</td>
-          <td><span class="pill" style="background:var(--primary-soft);color:var(--primary-dark)">${a.statusLabelAr}</span></td>
+          <td><strong>${escapeHtml(a.bookingReference)}</strong></td>
+          <td>${escapeHtml(a.clinicNameAr)} — ${escapeHtml(a.doctorNameAr)}</td>
+          <td>${escapeHtml(a.patientName)} (${renderAdminPhoneHtml(a.patientPhone)})</td>
+          <td>${escapeHtml(a.appointmentDate)} ${escapeHtml(a.startTime)}</td>
+          <td><span class="pill" style="background:var(--primary-soft);color:var(--primary-dark)">${escapeHtml(a.statusLabelAr)}</span></td>
           <td>
-            <select onchange="adminApptStatus(${a.id}, this.value)" style="width:auto;padding:4px 8px;font-size:12px">
+            <select class="js-admin-appt-status" data-appt-id="${Number(a.id)}" style="width:auto;padding:4px 8px;font-size:12px">
               <option value="">تغيير الحالة...</option>
               <option value="1">مؤكد</option>
               <option value="3">مكتمل</option>
@@ -1095,34 +1375,57 @@ async function toggleClinic(id) {
       `).join("");
     }
 
+    document.getElementById("appointmentsBody")?.addEventListener("change", (e) => {
+      const sel = e.target.closest("select.js-admin-appt-status");
+      if (!sel) return;
+      const apptId = Number(sel.dataset.apptId);
+      if (apptId && sel.value !== "") adminApptStatus(apptId, sel.value);
+    });
+
     async function adminApptStatus(id, val) {
       if (val === "") return;
-      await apiFetch(`/admin/appointments/${id}/status`, {
-        method: "PATCH",
-        body: JSON.stringify({ newStatus: Number(val), noteAr: "تعديل إداري من المدير العام" })
-      });
-      await loadAppointments();
+      try {
+        await apiFetch(`/admin/appointments/${id}/status`, {
+          method: "PATCH",
+          body: JSON.stringify({ newStatus: Number(val), noteAr: "تعديل إداري من المدير العام" })
+        });
+        showAdminMsg("تم تحديث حالة الموعد إدارياً");
+        await loadAppointments();
+      } catch (err) {
+        showAdminMsg(err.message || "تعذر تغيير حالة الموعد", true);
+      }
     }
 
     async function loadWebhooks() {
       const failedOnly = document.getElementById("failedOnlyChk").checked;
       const list = await apiFetch(`/admin/webhook-logs?failedOnly=${failedOnly}`);
-      document.getElementById("webhooksBody").innerHTML = list.map(l => `
+      document.getElementById("webhooksBody").innerHTML = (Array.isArray(list) ? list : []).map(l => `
         <tr>
-          <td>${l.id}</td>
-          <td>${l.clinicNameAr}</td>
-          <td>${l.bookingReference}</td>
-          <td>${l.eventType}</td>
-          <td>${l.responseStatusCode ?? "-"}</td>
+          <td>${Number(l.id)}</td>
+          <td>${escapeHtml(l.clinicNameAr)}</td>
+          <td>${escapeHtml(l.bookingReference)}</td>
+          <td>${escapeHtml(l.eventType)}</td>
+          <td>${escapeHtml(l.responseStatusCode ?? "-")}</td>
           <td><span class="pill ${l.isSuccess ? "pill-ok" : "pill-bad"}">${l.isSuccess ? "ناجح" : "فاشل"}</span></td>
-          <td><button class="btn btn-soft btn-sm" onclick="retryWebhook(${l.id})">Retry</button></td>
+          <td><button type="button" class="btn btn-soft btn-sm js-retry-webhook" data-webhook-id="${Number(l.id)}">Retry</button></td>
         </tr>
       `).join("");
     }
+
+    document.getElementById("webhooksBody")?.addEventListener("click", (e) => {
+      const btn = e.target.closest("button.js-retry-webhook");
+      if (!btn) return;
+      const wid = Number(btn.dataset.webhookId);
+      if (wid) retryWebhook(wid);
+    });
 async function retryWebhook(id) {
-      await apiFetch(`/admin/webhook-logs/${id}/retry`, { method: "POST" });
-      alert("تمت إعادة جدولة الإشعار");
-      await loadWebhooks();
+      try {
+        await apiFetch(`/admin/webhook-logs/${id}/retry`, { method: "POST" });
+        showAdminMsg("تمت إعادة جدولة إشعار الـ Webhook");
+        await loadWebhooks();
+      } catch (err) {
+        showAdminMsg(err.message || "تعذر إعادة المحاولة", true);
+      }
     }
 
     async function loadOutboxSection() {
@@ -1140,30 +1443,42 @@ async function retryWebhook(id) {
 
       document.getElementById("providersStatusBody").innerHTML = (provRes.providers || []).map(p => `
         <tr>
-          <td><strong>${p.channel}</strong></td>
-          <td>${p.providerName}</td>
+          <td><strong>${escapeHtml(p.channel)}</strong></td>
+          <td>${escapeHtml(p.providerName)}</td>
           <td><span class="pill ${p.enabled ? "pill-ok" : "pill-warn"}">${p.enabled ? "مفعل" : "معطل"}</span></td>
           <td><span class="pill ${p.credentialsConfigured ? "pill-ok" : "pill-bad"}">${p.credentialsConfigured ? "مكتملة" : "غير مهيأة"}</span></td>
-          <td style="font-size:12px;font-family:monospace;">${(p.requiredConfigurationKeys || []).join(", ")}</td>
+          <td style="font-size:12px;font-family:monospace;">${escapeHtml((p.requiredConfigurationKeys || []).join(", "))}</td>
         </tr>
       `).join("");
 
       document.getElementById("outboxBody").innerHTML = (outboxRes.items || []).map(item => `
         <tr>
-          <td>${item.id}</td>
-          <td><strong>${item.eventType}</strong></td>
-          <td><span class="pill ${item.status === "Processed" ? "pill-ok" : (item.status === "Failed" ? "pill-bad" : "pill-warn")}">${item.status}</span></td>
-          <td>${item.retryCount}</td>
-          <td style="font-family:monospace;">${item.correlationId || "-"}</td>
-          <td style="max-width:240px;font-size:12px;">${item.lastError || "-"}</td>
-          <td>${item.status === "Failed" ? `<button class="btn btn-soft btn-sm" onclick="retryOutboxItem(${item.id})">Retry</button>` : "-"}</td>
+          <td>${Number(item.id)}</td>
+          <td><strong>${escapeHtml(item.eventType)}</strong></td>
+          <td><span class="pill ${item.status === "Processed" ? "pill-ok" : (item.status === "Failed" ? "pill-bad" : "pill-warn")}">${escapeHtml(item.status)}</span></td>
+          <td>${Number(item.retryCount) || 0}</td>
+          <td style="font-family:monospace;">${escapeHtml(item.correlationId || "-")}</td>
+          <td style="max-width:240px;font-size:12px;">${escapeHtml(item.lastError || "-")}</td>
+          <td>${item.status === "Failed" ? `<button type="button" class="btn btn-soft btn-sm js-retry-outbox" data-outbox-id="${Number(item.id)}">Retry</button>` : "-"}</td>
         </tr>
       `).join("") || `<tr><td colspan="7" style="text-align:center;color:var(--text-muted);">لا توجد رسائل Outbox مطابقة</td></tr>`;
     }
 
+    document.getElementById("outboxBody")?.addEventListener("click", (e) => {
+      const btn = e.target.closest("button.js-retry-outbox");
+      if (!btn) return;
+      const oid = Number(btn.dataset.outboxId);
+      if (oid) retryOutboxItem(oid);
+    });
+
     async function retryOutboxItem(id) {
-      await apiFetch(`/admin/outbox/${id}/retry`, { method: "POST" });
-      await loadOutboxSection();
+      try {
+        await apiFetch(`/admin/outbox/${id}/retry`, { method: "POST" });
+        showAdminMsg("تمت جدولة إعادة معالجة الرسالة");
+        await loadOutboxSection();
+      } catch (err) {
+        showAdminMsg(err.message || "تعذر إعادة الجدولة", true);
+      }
     }
 
     document.getElementById("reloadOutboxBtn")?.addEventListener("click", loadOutboxSection);
@@ -1206,15 +1521,187 @@ async function retryWebhook(id) {
       if (offDateEl && !offDateEl.value) {
         offDateEl.value = formatJordanIsoDate(new Date(Date.now() + 86400000));
       }
+      if (!specialtiesCache.length) {
+        try {
+          specialtiesCache = await fetch(`${API_BASE}/specialties`).then(r => r.ok ? r.json() : []);
+        } catch {
+          specialtiesCache = [];
+        }
+      }
+      const specSel = document.getElementById("docSpecialtyId");
+      if (specSel) {
+        const prevSpec = specSel.value;
+        specSel.innerHTML = specialtiesCache.length
+          ? specialtiesCache.map(s => `<option value="${Number(s.id)}">${escapeHtml(s.nameAr)} (${Number(s.id)})</option>`).join("")
+          : `<option value="1">طب عام (1)</option>`;
+        if (prevSpec) specSel.value = prevSpec;
+      }
+
       const clinics = await apiFetch("/admin/clinics");
       const sel = document.getElementById("docClinicSelect");
       if (Array.isArray(clinics) && sel) {
         const prev = sel.value;
-        sel.innerHTML = clinics.map(c => `<option value="${c.id}">${c.nameAr} (${c.clinicCode})</option>`).join("");
+        sel.innerHTML = clinics.map(c => `<option value="${Number(c.id)}">${escapeHtml(c.nameAr)} (${escapeHtml(c.clinicCode)})</option>`).join("");
         if (prev) sel.value = prev;
       }
       await loadDoctorsForAdminClinic();
     }
+
+    function openAdminPwdModal(forced = false) {
+      mustChangePwdMode = !!forced;
+      document.getElementById("adminPwdForm").reset();
+      const errEl = document.getElementById("adminPwdError");
+      if (errEl) { errEl.style.display = "none"; errEl.textContent = ""; }
+      document.getElementById("adminPwdForceHint").style.display = forced ? "block" : "none";
+      document.getElementById("closeAdminPwdBtn").style.display = forced ? "none" : "inline-block";
+      document.getElementById("adminPwdModal").style.display = "flex";
+    }
+
+    document.getElementById("openMyPwdBtn")?.addEventListener("click", () => openAdminPwdModal(false));
+    document.getElementById("closeAdminPwdBtn")?.addEventListener("click", () => {
+      if (!mustChangePwdMode) document.getElementById("adminPwdModal").style.display = "none";
+    });
+
+    document.getElementById("adminPwdForm")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById("adminPwdError");
+      const cur = document.getElementById("adminCurPwd").value;
+      const next = document.getElementById("adminNewPwd").value;
+      const conf = document.getElementById("adminConfPwd").value;
+      errEl.style.display = "none";
+      if (next !== conf) {
+        errEl.textContent = "كلمة المرور الجديدة وتأكيدها غير متطابقين";
+        errEl.style.display = "block";
+        return;
+      }
+      try {
+        await apiFetch("/auth/change-password", {
+          method: "POST",
+          body: JSON.stringify({ currentPassword: cur, newPassword: next })
+        });
+        await logout(true);
+        const loginErr = document.getElementById("loginError");
+        if (loginErr) {
+          loginErr.style.background = "var(--success-bg)";
+          loginErr.style.color = "var(--success-fg)";
+          loginErr.textContent = "تم تحديث كلمة المرور بنجاح، يرجى تسجيل الدخول بكلمة المرور الجديدة.";
+          loginErr.style.display = "block";
+        }
+      } catch (err) {
+        errEl.textContent = err.message || "تعذر تحديث كلمة المرور";
+        errEl.style.display = "block";
+      }
+    });
+
+    async function loadSecuritySection() {
+      const actionF = document.getElementById("auditActionFilter")?.value.trim() || "";
+      const resultF = document.getElementById("auditResultFilter")?.value || "";
+      const auditParams = new URLSearchParams({ page: "1", pageSize: "40" });
+      if (actionF) auditParams.set("action", actionF);
+      if (resultF) auditParams.set("result", resultF);
+
+      const [admins, auditData] = await Promise.all([
+        apiFetch("/admin/admins"),
+        apiFetch(`/admin/audit-logs?${auditParams.toString()}`)
+      ]);
+
+      const adminsBody = document.getElementById("adminsBody");
+      if (adminsBody) {
+        adminsBody.innerHTML = (Array.isArray(admins) ? admins : []).map(a => `
+          <tr>
+            <td>${Number(a.id)}</td>
+            <td><strong>${escapeHtml(a.username)}</strong></td>
+            <td>${escapeHtml(a.fullName)}</td>
+            <td><span class="pill ${a.isActive ? "pill-ok" : "pill-bad"}">${a.isActive ? "نشط" : "معطل"}</span></td>
+            <td>${a.mustChangePassword ? '<span class="pill pill-warn">نعم</span>' : 'لا'}</td>
+            <td style="font-family:monospace;font-size:12px;">${escapeHtml(a.lastLoginAtUtc || "—")}</td>
+            <td>
+              <button type="button" class="btn btn-sm js-toggle-admin ${a.isActive ? "btn-danger" : "btn-success"}" data-admin-id="${Number(a.id)}" data-next-active="${!a.isActive}">${a.isActive ? "تعطيل" : "تفعيل"}</button>
+            </td>
+          </tr>
+        `).join("") || `<tr><td colspan="7">لا توجد حسابات</td></tr>`;
+      }
+
+      const auditBody = document.getElementById("auditLogsBody");
+      const auditItems = auditData?.items || [];
+      if (auditBody) {
+        auditBody.innerHTML = auditItems.map(l => `
+          <tr>
+            <td>${Number(l.id)}</td>
+            <td style="font-family:monospace;font-size:11.5px;">${escapeHtml(l.timestampUtc)}</td>
+            <td>${escapeHtml(l.actorType)} #${escapeHtml(l.actorId)}</td>
+            <td><strong>${escapeHtml(l.action)}</strong></td>
+            <td>${escapeHtml(l.entityType)} (${escapeHtml(l.entityId)})</td>
+            <td><span class="pill ${l.result === "Success" ? "pill-ok" : "pill-bad"}">${escapeHtml(l.result)}</span></td>
+            <td style="font-family:monospace;font-size:11.5px;">${escapeHtml(l.correlationId || "—")}</td>
+          </tr>
+        `).join("") || `<tr><td colspan="7" style="text-align:center;color:var(--text-muted);">لا توجد سجلات تدقيق مطابقة</td></tr>`;
+      }
+    }
+
+    document.getElementById("createAdminForm")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const created = await apiFetch("/admin/admins", {
+          method: "POST",
+          body: JSON.stringify({
+            username: document.getElementById("newAdminUsername").value.trim(),
+            fullName: document.getElementById("newAdminFullName").value.trim(),
+            email: document.getElementById("newAdminEmail").value.trim() || null,
+            password: document.getElementById("newAdminPassword").value
+          })
+        });
+        document.getElementById("createAdminForm").reset();
+        showAdminMsg(`تم إنشاء الحساب الإداري ${created.username} (يتطلب تغيير كلمة المرور عند أول دخول)`);
+        await loadSecuritySection();
+      } catch (err) {
+        showAdminMsg(err.message || "تعذر إنشاء الحساب الإداري", true);
+      }
+    });
+
+    document.getElementById("adminsBody")?.addEventListener("click", async (e) => {
+      const btn = e.target.closest("button.js-toggle-admin");
+      if (!btn) return;
+      try {
+        await apiFetch(`/admin/admins/${Number(btn.dataset.adminId)}/status`, {
+          method: "PATCH",
+          body: JSON.stringify({ isActive: btn.dataset.nextActive === "true" })
+        });
+        showAdminMsg("تم تحديث حالة الحساب الإداري");
+        await loadSecuritySection();
+      } catch (err) {
+        showAdminMsg(err.message || "تعذر تغيير حالة الحساب", true);
+      }
+    });
+
+    document.getElementById("revokeClinicUserSessionsBtn")?.addEventListener("click", async () => {
+      const uid = Number(document.getElementById("revokeClinicUserIdInput")?.value || 0);
+      if (uid <= 0) return showAdminMsg("يرجى إدخال رقم مستخدم العيادة", true);
+      try {
+        const res = await apiFetch(`/admin/clinic-users/${uid}/revoke-sessions`, { method: "POST" });
+        showAdminMsg(res.message || "تم إبطال جلسات المستخدم بنجاح");
+      } catch (err) {
+        showAdminMsg(err.message || "تعذر إبطال الجلسات", true);
+      }
+    });
+
+    document.getElementById("adminLogoutAllBtn")?.addEventListener("click", async () => {
+      try {
+        await apiFetch("/auth/logout-all", { method: "POST" });
+      } catch (_) {}
+      logout(false);
+    });
+
+    document.getElementById("reloadAdminsBtn")?.addEventListener("click", loadSecuritySection);
+    document.getElementById("reloadAuditBtn")?.addEventListener("click", loadSecuritySection);
+    document.getElementById("auditResultFilter")?.addEventListener("change", loadSecuritySection);
+
+    document.getElementById("docClinicSelect")?.addEventListener("change", loadDoctorsForAdminClinic);
+    document.getElementById("createDoctorAdminBtn")?.addEventListener("click", createDoctorAdmin);
+    document.getElementById("schedDoctorId")?.addEventListener("change", (e) => onManualDoctorIdChange(e.target.value));
+    document.getElementById("schedDayOfWeek")?.addEventListener("change", onSchedDayChange);
+    document.getElementById("saveScheduleBtn")?.addEventListener("click", saveDoctorScheduleAdmin);
+    document.getElementById("addTimeOffBtn")?.addEventListener("click", addDoctorTimeOffAdmin);
 
     let adminDoctorsCache = [];
     let selectedDoctorScheduleCache = [];
@@ -1263,12 +1750,12 @@ async function retryWebhook(id) {
         }
         tbody.innerHTML = adminDoctorsCache.map(d => `
           <tr>
-            <td>${d.id}</td>
-            <td><strong>${d.fullNameAr}</strong></td>
-            <td>${d.titleAr || ""} — ${d.specialtyNameAr || ""}</td>
-            <td>${d.consultationFeeJod} د.أ</td>
-            <td>${d.slotDurationMinutes} دقيقة</td>
-            <td><button type="button" class="btn btn-primary btn-sm" style="width:auto;" onclick="selectDoctorForSchedule(${d.id})">ضبط الدوام</button></td>
+            <td>${Number(d.id)}</td>
+            <td><strong>${escapeHtml(d.fullNameAr)}</strong></td>
+            <td>${escapeHtml(d.titleAr || "")} — ${escapeHtml(d.specialtyNameAr || "")}</td>
+            <td>${Number(d.consultationFeeJod) || 0} د.أ</td>
+            <td>${Number(d.slotDurationMinutes) || 0} دقيقة</td>
+            <td><button type="button" class="btn btn-primary btn-sm js-select-doc-sched" data-doctor-id="${Number(d.id)}" style="width:auto;">ضبط الدوام</button></td>
           </tr>
         `).join("");
       } catch (err) {
@@ -1300,7 +1787,7 @@ async function retryWebhook(id) {
       const byDay = new Map(selectedDoctorScheduleCache.map(s => [Number(s.dayOfWeek), s]));
 
       wrap.innerHTML = `
-        <div style="font-weight:700;font-size:13.5px;margin-bottom:8px;">الجدول الأسبوعي الحالي للطبيب #${doctorId}</div>
+        <div style="font-weight:700;font-size:13.5px;margin-bottom:8px;">الجدول الأسبوعي الحالي للطبيب #${Number(doctorId)}</div>
         <div style="overflow-x:auto;">
           <table>
             <thead>
@@ -1315,14 +1802,14 @@ async function retryWebhook(id) {
               ${[0, 1, 2, 3, 4, 5, 6].map(dow => {
                 const s = byDay.get(dow);
                 const active = s ? !!s.isWorkingDay : false;
-                const hours = s && active ? `${s.startTime} - ${s.endTime}` : "—";
+                const hours = s && active ? `${escapeHtml(s.startTime)} - ${escapeHtml(s.endTime)}` : "—";
                 const isSelected = dow === selectedDow;
                 return `
                   <tr class="${isSelected ? "sched-row-selected" : ""}">
-                    <td><strong>${AR_DAY_NAMES[dow]}</strong></td>
+                    <td><strong>${escapeHtml(AR_DAY_NAMES[dow])}</strong></td>
                     <td><span class="pill ${active ? "pill-ok" : "pill-bad"}">${s ? (active ? "يوم عمل" : "إجازة أسبوعية") : "غير مضبوط"}</span></td>
                     <td style="font-family:monospace;direction:ltr;text-align:right;">${hours}</td>
-                    <td><button type="button" class="btn btn-soft btn-sm" onclick="pickScheduleDay(${dow})">تعديل</button></td>
+                    <td><button type="button" class="btn btn-soft btn-sm js-pick-sched-day" data-dow="${dow}">تعديل</button></td>
                   </tr>
                 `;
               }).join("")}
@@ -1340,7 +1827,7 @@ async function retryWebhook(id) {
         return;
       }
       wrap.innerHTML = `
-        <div style="font-weight:700;font-size:13.5px;margin-bottom:8px;">الإجازات المسجلة للطبيب #${doctorId}</div>
+        <div style="font-weight:700;font-size:13.5px;margin-bottom:8px;">الإجازات المسجلة للطبيب #${Number(doctorId)}</div>
         <div style="overflow-x:auto;">
           <table>
             <thead>
@@ -1354,10 +1841,10 @@ async function retryWebhook(id) {
             <tbody>
               ${selectedDoctorTimeOffsCache.map(t => `
                 <tr>
-                  <td style="font-family:monospace;">${t.date}</td>
-                  <td>${t.startTime && t.endTime ? `${t.startTime} - ${t.endTime}` : "اليوم كامل"}</td>
-                  <td>${t.reasonAr || "—"}</td>
-                  <td><button type="button" class="btn btn-danger btn-sm" onclick="deleteDoctorTimeOffAdmin(${doctorId}, ${t.id})">حذف</button></td>
+                  <td style="font-family:monospace;">${escapeHtml(t.date)}</td>
+                  <td>${t.startTime && t.endTime ? `${escapeHtml(t.startTime)} - ${escapeHtml(t.endTime)}` : "اليوم كامل"}</td>
+                  <td>${escapeHtml(t.reasonAr || "—")}</td>
+                  <td><button type="button" class="btn btn-danger btn-sm js-delete-timeoff" data-doctor-id="${Number(doctorId)}" data-timeoff-id="${Number(t.id)}">حذف</button></td>
                 </tr>
               `).join("")}
             </tbody>
@@ -1365,6 +1852,21 @@ async function retryWebhook(id) {
         </div>
       `;
     }
+
+    document.getElementById("adminDoctorsBody")?.addEventListener("click", (e) => {
+      const btn = e.target.closest("button.js-select-doc-sched");
+      if (btn) selectDoctorForSchedule(Number(btn.dataset.doctorId));
+    });
+
+    document.getElementById("doctorWeeklyScheduleWrap")?.addEventListener("click", (e) => {
+      const btn = e.target.closest("button.js-pick-sched-day");
+      if (btn) pickScheduleDay(Number(btn.dataset.dow));
+    });
+
+    document.getElementById("doctorLeavesWrap")?.addEventListener("click", (e) => {
+      const btn = e.target.closest("button.js-delete-timeoff");
+      if (btn) deleteDoctorTimeOffAdmin(Number(btn.dataset.doctorId), Number(btn.dataset.timeoffId));
+    });
 
     function pickScheduleDay(dow) {
       const sel = document.getElementById("schedDayOfWeek");

@@ -84,6 +84,14 @@ public class AppointmentConfiguration : IEntityTypeConfiguration<Appointment>
             .HasForeignKey(a => a.DoctorId)
             .OnDelete(DeleteBehavior.Restrict);
 
+        builder.HasOne(a => a.PatientAccount)
+            .WithMany()
+            .HasForeignKey(a => a.PatientAccountId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasIndex(a => a.PatientAccountId)
+            .HasDatabaseName("IX_Appointments_PatientAccountId");
+
         builder.HasIndex(a => a.BookingReference)
             .IsUnique()
             .HasDatabaseName("UX_Appointments_BookingReference");

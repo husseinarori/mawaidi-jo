@@ -92,9 +92,10 @@ export const ProviderDashboardPage: React.FC<ProviderDashboardPageProps> = ({
     reason_ar: "اجتماع / إغلاق مؤقت",
   });
 
-  // Automatically connect default demo provider when entering Provider Portal unauthenticated
+  // Only auto-activate demo provider in explicit local dev demo mode
   useEffect(() => {
-    if (!isAuthorized && !autoActivating) {
+    const demoEnabled = import.meta.env.DEV && import.meta.env.VITE_ENABLE_DEMO_AUTH === "true";
+    if (demoEnabled && !isAuthorized && !autoActivating) {
       setAutoActivating(true);
       onDemoSwitch("clinic_owner").finally(() => setAutoActivating(false));
     }
@@ -335,7 +336,7 @@ export const ProviderDashboardPage: React.FC<ProviderDashboardPageProps> = ({
           </div>
         </div>
 
-        {/* Clean Provider Switcher Strip */}
+        {import.meta.env.DEV && import.meta.env.VITE_ENABLE_DEMO_AUTH === "true" && (
         <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center gap-2 text-xs">
           <span className="font-bold text-slate-500 flex items-center gap-1.5">
             <Building2 className="w-3.5 h-3.5 text-[#1D4ED8]" />
@@ -362,6 +363,7 @@ export const ProviderDashboardPage: React.FC<ProviderDashboardPageProps> = ({
             );
           })}
         </div>
+        )}
       </div>
 
       {/* KPI Strip */}

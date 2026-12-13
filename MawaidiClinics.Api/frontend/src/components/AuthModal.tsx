@@ -229,7 +229,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </button>
           </form>
 
-          {demoAccounts.length > 0 && mode === "login" && (
+          {import.meta.env.DEV && import.meta.env.VITE_ENABLE_DEMO_AUTH === "true" && demoAccounts.length > 0 && mode === "login" && (
             <div className="pt-3 border-t border-slate-100">
               <p className="text-xs font-bold text-slate-500 mb-2">
                 {t("حسابات تجريبية جاهزة (انقر للتعبئة):", "Quick Demo Accounts:")}

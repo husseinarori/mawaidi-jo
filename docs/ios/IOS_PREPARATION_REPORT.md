@@ -75,11 +75,17 @@ All six preparation phases were executed autonomously on the existing Mawaidi Fl
 
 ## 7. Security Limitations & Remaining Manual Actions
 
+### Verified Cloud Run & Packaged IPA Evidence
+- **GitHub Actions Run:** [`49016279806`](https://github.com/husseinarori/mawaidi-jo/actions/runs/49016279806) on `main` (Commit `07f6f9f2b585723e4f9a213cff4ff1c8ba9edb78`)
+- **Cloud Build Environment:** `macOS 26.7.3`, `Xcode 26.6 (17F113)`, `Flutter 3.24.5`, duration `2m34s`, exit `0`
+- **Generated Artifact:** `Mawaidi-iOS-IPA` -> downloaded to `ios-build-artifacts/Mawaidi-iOS-Unsigned.ipa` (`8,456,586` bytes, `99` ZIP entries containing `Payload/Runner.app/Runner`, `Info.plist`, `Assets.car`, `LaunchScreen.storyboardc/`, `Flutter.framework/`)
+- **Embedded Metadata (`BUILD_INFO.txt`):** `CFBundleIdentifier=jo.mawaidi.mawaidiMobileApp`, `CFBundleDisplayName=Mawaidi`, `Version=1.0.0 (1)`, `API_BASE_URL=http://178.104.126.99:3951/api/v1`
+
 ### Limitations
 1. **Unencrypted HTTP Server:** `http://178.104.126.99:3951/api/v1` is not production-safe for medical/patient data. Provision HTTPS/TLS on the backend, remove the `178.104.126.99` ATS exception in `Info.plist`, and build with `--dart-define=API_BASE_URL=https://...` before public distribution.
 2. **Unsigned IPA:** No Apple Developer certificate or provisioning profile is in Git. `Mawaidi-iOS-Unsigned.ipa` cannot be installed directly on an iPhone until signed locally via Sideloadly/AltStore with your free Apple Account.
 3. **7-Day Free Personal Team Expiration:** Apps signed with a free Apple Account expire every **7 days** (and iOS typically allows up to **3** active free-signed apps per device), requiring periodic re-signing/re-install via Sideloadly.
-4. **Windows Host Limitation:** Actual Xcode / CocoaPods compilation (`pod install`, `xcodebuild`) and real iPhone testing could not run locally on Windows and are **not claimed as passed yet** until the GitHub Actions macOS workflow is pushed and executed.
+4. **On-Device iPhone Smoke Test Pending:** Live Sideloadly signing and testing on iPhone 15 Pro Max remain manual actions for the device owner.
 5. **macOS Runner Billing Note:** GitHub repository `husseinarori/mawaidi-jo` was preserved with its existing visibility (`public`); if converted to `private` later, macOS runners consume quota faster than Linux runners.
 
 ### Exact Commands for Future Builds

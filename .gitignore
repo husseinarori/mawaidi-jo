@@ -70,3 +70,7 @@ Thumbs.db
 *.swp
 .idea/
 *.iml
+bin/
+obj/
+*.bak
+appsettings.Production.json

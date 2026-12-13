@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Production security baseline: deny unrestricted cleartext HTTP traffic -->
+    <base-config cleartextTrafficPermitted="false" />
+
+    <!-- TEMPORARY TESTING EXCEPTION: Current cloud test backend exposes HTTP-only on :3951.
+         Remove this domain-config once TLS/HTTPS is enabled on the cloud endpoint. -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">178.104.126.99</domain>
+    </domain-config>
+</network-security-config>

@@ -65,7 +65,7 @@ export const AdminHubPage: React.FC<AdminHubPageProps> = ({
   });
   const [newKeyName, setNewKeyName] = useState("");
   const [createdRawKey, setCreatedRawKey] = useState<string | null>(null);
-  const [testApiKey, setTestApiKey] = useState("mwd_live_demo_mawaidi_jordan_2026");
+  const [testApiKey, setTestApiKey] = useState("");
   const [apiTestResult, setApiTestResult] = useState<string>("");
   const [webhookEvent, setWebhookEvent] = useState("booking.confirmed");
   const [webhookResult, setWebhookResult] = useState<string>("");
@@ -110,12 +110,14 @@ export const AdminHubPage: React.FC<AdminHubPageProps> = ({
             "This hub is reserved for the Super Admin to approve providers, manage categories, inspect outbox logs, and test APIs."
           )}
         </p>
-        <button
-          onClick={() => onDemoSwitch("super_admin")}
-          className="px-5 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold"
-        >
-          {t("تبديل سريع إلى المدير العام للمنصة", "Switch to Super Admin")}
-        </button>
+        {import.meta.env.DEV && import.meta.env.VITE_ENABLE_DEMO_AUTH === "true" && (
+          <button
+            onClick={() => onDemoSwitch("super_admin")}
+            className="px-5 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold"
+          >
+            {t("تبديل سريع إلى المدير العام للمنصة", "Switch to Super Admin")}
+          </button>
+        )}
       </div>
     );
   }

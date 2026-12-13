@@ -43,10 +43,14 @@ const AppShell: React.FC = () => {
     document.documentElement.classList.remove("dark");
   }, []);
 
+  const demoAuthEnabled = import.meta.env.DEV && import.meta.env.VITE_ENABLE_DEMO_AUTH === "true";
+
   useEffect(() => {
-    apiRequest<DemoAccount[]>("/auth/demo-accounts")
-      .then(setDemoAccounts)
-      .catch(() => {});
+    if (demoAuthEnabled) {
+      apiRequest<DemoAccount[]>("/auth/demo-accounts")
+        .then(setDemoAccounts)
+        .catch(() => {});
+    }
 
     if (localStorage.getItem("mawaidi_token")) {
       apiRequest<User>("/auth/me")
@@ -70,6 +74,7 @@ const AppShell: React.FC = () => {
 
   const handleDemoSwitch = useCallback(
     async (roleKey: DemoAccount["role_key"]) => {
+      if (!(import.meta.env.DEV && import.meta.env.VITE_ENABLE_DEMO_AUTH === "true")) return;
       try {
         const res = await apiRequest<TokenResponse>("/auth/demo-switch", {
           method: "POST",

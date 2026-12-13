@@ -140,11 +140,30 @@ public class SuperAdminController : ControllerBase
         if (await _db.Clinics.AnyAsync(c => c.ClinicCode.ToUpper() == code, ct))
             return Conflict(new { message = "رمز العيادة مستخدم مسبقاً" });
 
-        var rawPassword = string.IsNullOrWhiteSpace(req.InitialPassword)
-            ? $"Mwd@{RandomNumberGenerator.GetInt32(100000, 999999)}"
-            : req.InitialPassword;
+        string rawPassword;
+        if (string.IsNullOrWhiteSpace(req.InitialPassword))
+        {
+            rawPassword = GenerateHighEntropyPassword();
+        }
+        else
+        {
+            var strength = _passwords.ValidatePasswordStrength(req.InitialPassword);
+            if (!strength.IsValid)
+                return BadRequest(new { message = strength.ErrorMessageAr });
+            rawPassword = req.InitialPassword;
+        }
+
+        var mapsCheck = UrlSecurityValidator.ValidateGoogleMapsUrl(req.GoogleMapsUrl);
+        if (!mapsCheck.IsValid)
+            return BadRequest(new { message = mapsCheck.ErrorMessageAr });
+
+        var webhookCheck = UrlSecurityValidator.ValidateWebhookUrl(req.WebhookUrl);
+        if (!webhookCheck.IsValid)
+            return BadRequest(new { message = webhookCheck.ErrorMessageAr });
 
         var passwordHash = _passwords.HashPassword(rawPassword);
+        var rawApiKey = $"mawaidi_live_{Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant()}";
+        var apiKeyHash = TokenAndSessionService.ComputeSha256Hex(rawApiKey);
 
         var clinic = new Clinic
         {
@@ -157,12 +176,13 @@ public class SuperAdminController : ControllerBase
             BioAr = req.BioAr?.Trim() ?? "",
             CityAreaId = req.CityAreaId,
             AddressAr = req.AddressAr.Trim(),
-            GoogleMapsUrl = string.IsNullOrWhiteSpace(req.GoogleMapsUrl) ? null : req.GoogleMapsUrl.Trim(),
+            GoogleMapsUrl = mapsCheck.NormalizedUrl,
             Phone = req.Phone.Trim(),
-            WebhookUrl = string.IsNullOrWhiteSpace(req.WebhookUrl) ? null : req.WebhookUrl.Trim(),
+            WebhookUrl = webhookCheck.NormalizedUrl,
             IsActive = true,
-            ApiKey = $"mawaidi_live_{Guid.NewGuid():N}",
-            WebhookSecret = $"whsec_{Guid.NewGuid():N}"
+            ApiKey = $"hashed_{code}_{rawApiKey[..16]}",
+            ApiKeyHash = apiKeyHash,
+            WebhookSecret = $"whsec_{Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant()}"
         };
 
         _db.Clinics.Add(clinic);
@@ -199,19 +219,30 @@ public class SuperAdminController : ControllerBase
         if (clinic == null)
             return NotFound(new { message = "العيادة غير موجودة" });
 
+        var mapsCheck = UrlSecurityValidator.ValidateGoogleMapsUrl(req.GoogleMapsUrl);
+        if (!mapsCheck.IsValid)
+            return BadRequest(new { message = mapsCheck.ErrorMessageAr });
+
+        var webhookCheck = UrlSecurityValidator.ValidateWebhookUrl(req.WebhookUrl);
+        if (!webhookCheck.IsValid)
+            return BadRequest(new { message = webhookCheck.ErrorMessageAr });
+
         clinic.NameAr = req.NameAr.Trim();
         clinic.NameEn = req.NameEn?.Trim() ?? "";
         clinic.BioAr = req.BioAr?.Trim() ?? "";
         clinic.CityAreaId = req.CityAreaId;
         clinic.AddressAr = req.AddressAr.Trim();
-        clinic.GoogleMapsUrl = string.IsNullOrWhiteSpace(req.GoogleMapsUrl) ? null : req.GoogleMapsUrl.Trim();
+        clinic.GoogleMapsUrl = mapsCheck.NormalizedUrl;
         clinic.Phone = req.Phone.Trim();
         clinic.IsActive = req.IsActive;
         clinic.AutoApproveBookings = req.AutoApproveBookings;
         clinic.MaxPatientsPerHour = Math.Clamp(req.MaxPatientsPerHour, 1, 12);
-        clinic.WebhookUrl = string.IsNullOrWhiteSpace(req.WebhookUrl) ? null : req.WebhookUrl.Trim();
+        clinic.WebhookUrl = webhookCheck.NormalizedUrl;
 
         await _db.SaveChangesAsync(ct);
+        if (!clinic.IsActive)
+            await _tokens.RevokeAllSessionsForClinicAsync(clinic.Id, "ClinicDisabled", ct);
+
         await _audit.LogHttpActorAsync("ClinicUpdated", "Clinic", clinic.Id.ToString(), "Success", clinic.Id, new { clinic.IsActive }, ct);
         return Ok(new { message = "تم تحديث بيانات العيادة بنجاح" });
     }
@@ -254,7 +285,7 @@ public class SuperAdminController : ControllerBase
         if (clinic == null)
             return NotFound(new { message = "العيادة غير موجودة" });
 
-        var newPassword = $"Mwd@{RandomNumberGenerator.GetInt32(100000, 999999)}";
+        var newPassword = GenerateHighEntropyPassword();
         clinic.PasswordHash = _passwords.HashPassword(newPassword);
 
         var primaryOwner = await _db.ClinicUsers
@@ -368,9 +399,9 @@ public class SuperAdminController : ControllerBase
     [HttpPost("users/block")]
     public async Task<IActionResult> BlockPatient([FromBody] BlockPatientRequest req, CancellationToken ct)
     {
-        var phone = req.PatientPhone.Trim();
-        if (string.IsNullOrWhiteSpace(phone))
-            return BadRequest(new { message = "رقم الهاتف مطلوب" });
+        var phone = PhoneNormalizer.NormalizeJordanPhone(req.PatientPhone ?? "");
+        if (!System.Text.RegularExpressions.Regex.IsMatch(phone, @"^07[789]\d{7}$"))
+            return BadRequest(new { message = "رقم الهاتف الأردني غير صالح" });
 
         var existing = await _db.BlockedPatients.FirstOrDefaultAsync(b => b.ClinicId == null && b.PatientPhone == phone, ct);
         if (existing == null)
@@ -391,7 +422,7 @@ public class SuperAdminController : ControllerBase
     [HttpDelete("users/block/{phone}")]
     public async Task<IActionResult> UnblockPatient(string phone, CancellationToken ct)
     {
-        var decoded = Uri.UnescapeDataString(phone).Trim();
+        var decoded = PhoneNormalizer.NormalizeJordanPhone(Uri.UnescapeDataString(phone));
         var existing = await _db.BlockedPatients.FirstOrDefaultAsync(b => b.ClinicId == null && b.PatientPhone == decoded, ct);
         if (existing != null)
         {
@@ -743,5 +774,15 @@ public class SuperAdminController : ControllerBase
     {
         var providers = _notificationChannels?.GetProvidersStatus() ?? Array.Empty<NotificationProviderStatusDto>();
         return Ok(new { providers });
+    }
+
+    private static string GenerateHighEntropyPassword()
+    {
+        const string alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$";
+        var bytes = RandomNumberGenerator.GetBytes(12);
+        var chars = new char[12];
+        for (var i = 0; i < chars.Length; i++)
+            chars[i] = alphabet[bytes[i] % alphabet.Length];
+        return $"Mwd!{new string(chars)}9a";
     }
 }

@@ -40,15 +40,18 @@ public class WebhookDispatcherService : IWebhookDispatcherService
     private readonly AppDbContext _db;
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<WebhookDispatcherService> _logger;
+    private readonly IHostEnvironment? _env;
 
     public WebhookDispatcherService(
         AppDbContext db,
         IHttpClientFactory httpClientFactory,
-        ILogger<WebhookDispatcherService> logger)
+        ILogger<WebhookDispatcherService> logger,
+        IHostEnvironment? env = null)
     {
         _db = db;
         _httpClientFactory = httpClientFactory;
         _logger = logger;
+        _env = env;
     }
 
     public async Task DispatchAppointmentEventAsync(int appointmentId, string eventType, CancellationToken ct = default)
@@ -63,6 +66,30 @@ public class WebhookDispatcherService : IWebhookDispatcherService
 
         if (appt == null || appt.Clinic == null || string.IsNullOrWhiteSpace(appt.Clinic.WebhookUrl))
             return true;
+
+        var urlValidation = UrlSecurityValidator.ValidateWebhookUrl(
+            appt.Clinic.WebhookUrl,
+            allowHttpLocalhost: _env?.IsDevelopment() == true);
+        if (!urlValidation.IsValid || string.IsNullOrWhiteSpace(urlValidation.NormalizedUrl))
+        {
+            _logger.LogWarning("Blocked webhook dispatch for clinic {ClinicId}: {Reason}", appt.ClinicId, urlValidation.ErrorMessageAr);
+            _db.WebhookDeliveryLogs.Add(new WebhookDeliveryLog
+            {
+                ClinicId = appt.ClinicId,
+                AppointmentId = appt.Id,
+                EventType = eventType,
+                PayloadJson = "{}",
+                ResponseStatusCode = null,
+                ResponseBody = "Blocked by SSRF URL security policy",
+                IsSuccess = false,
+                AttemptCount = 0,
+                SentAt = DateTime.UtcNow
+            });
+            await _db.SaveChangesAsync(ct);
+            return false;
+        }
+
+        var validatedWebhookUrl = urlValidation.NormalizedUrl;
 
         var payload = new WebhookEventPayload(
             EventType: eventType,
@@ -105,7 +132,7 @@ public class WebhookDispatcherService : IWebhookDispatcherService
             attempt++;
             try
             {
-                using var req = new HttpRequestMessage(HttpMethod.Post, appt.Clinic.WebhookUrl);
+                using var req = new HttpRequestMessage(HttpMethod.Post, validatedWebhookUrl);
                 req.Content = new StringContent(json, Encoding.UTF8, new MediaTypeHeaderValue("application/json"));
                 req.Headers.Add("X-Mawaidi-Event", eventType);
                 req.Headers.Add("X-Mawaidi-Signature-256", $"sha256={signature}");
@@ -115,16 +142,15 @@ public class WebhookDispatcherService : IWebhookDispatcherService
 
                 using var res = await client.SendAsync(req, ct);
                 lastStatus = (int)res.StatusCode;
-                lastBody = await res.Content.ReadAsStringAsync(ct);
-                if (lastBody.Length > 900)
-                    lastBody = lastBody[..900];
+                var rawResBody = await res.Content.ReadAsStringAsync(ct);
 
                 if (res.IsSuccessStatusCode)
                 {
                     success = true;
+                    lastBody = rawResBody.Length > 300 ? rawResBody[..300] : rawResBody;
                     try
                     {
-                        using var doc = JsonDocument.Parse(lastBody);
+                        using var doc = JsonDocument.Parse(rawResBody);
                         if (doc.RootElement.TryGetProperty("externalAppointmentId", out var extIdProp) &&
                             extIdProp.ValueKind == JsonValueKind.String)
                         {
@@ -140,14 +166,16 @@ public class WebhookDispatcherService : IWebhookDispatcherService
                     }
                     catch { }
                 }
-                else if (attempt < maxAttempts)
+                else
                 {
-                    await Task.Delay(TimeSpan.FromSeconds(attempt * 2), ct);
+                    lastBody = $"HTTP {lastStatus} response redacted for security";
+                    if (attempt < maxAttempts)
+                        await Task.Delay(TimeSpan.FromSeconds(attempt * 2), ct);
                 }
             }
             catch (Exception ex)
             {
-                lastBody = ex.Message.Length > 900 ? ex.Message[..900] : ex.Message;
+                lastBody = $"Delivery failed cleanly ({ex.GetType().Name})";
                 _logger.LogWarning(ex, "Webhook attempt {Attempt} failed for appointment {Ref}", attempt, appt.BookingReference);
                 if (attempt < maxAttempts)
                 {

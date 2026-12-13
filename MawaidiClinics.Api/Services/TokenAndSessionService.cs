@@ -73,6 +73,7 @@ public interface ITokenAndSessionService
         string actorType,
         int actorId,
         DateTime? issuedAtUtc,
+        string? requestPath = null,
         CancellationToken ct = default);
 
     Task<bool> RevokeSessionByIdAsync(
@@ -107,6 +108,7 @@ public sealed class TokenAndSessionService : ITokenAndSessionService
     public const string Issuer = "MawaidiClinics.Api";
     public const string ClinicPortalAudience = "MawaidiClinicPortal";
     public const string PatientAudience = "MawaidiPatientApp";
+    public const string SuperAdminAudience = "MawaidiSuperAdmin";
 
     private readonly AppDbContext _db;
     private readonly IConfiguration _config;
@@ -180,7 +182,7 @@ public sealed class TokenAndSessionService : ITokenAndSessionService
             admin.Id,
             null,
             "SuperAdmin",
-            ClinicPortalAudience,
+            SuperAdminAudience,
             claims,
             GetAccessLifetimeMinutes("Jwt:AdminAccessMinutes", 15),
             GetRefreshLifetimeHours("Jwt:AdminRefreshHours", 12),
@@ -406,6 +408,7 @@ public sealed class TokenAndSessionService : ITokenAndSessionService
         string actorType,
         int actorId,
         DateTime? issuedAtUtc,
+        string? requestPath = null,
         CancellationToken ct = default)
     {
         var utcNow = _timeProvider.UtcNow;
@@ -457,6 +460,15 @@ public sealed class TokenAndSessionService : ITokenAndSessionService
                 if (a.PasswordChangedAtUtc.HasValue && issuedAtUtc.HasValue &&
                     a.PasswordChangedAtUtc.Value > issuedAtUtc.Value.AddSeconds(2))
                     return false;
+                if (a.MustChangePassword && !string.IsNullOrWhiteSpace(requestPath))
+                {
+                    var allowed = requestPath.Equals("/api/v1/auth/change-password", StringComparison.OrdinalIgnoreCase)
+                               || requestPath.Equals("/api/v1/auth/logout", StringComparison.OrdinalIgnoreCase)
+                               || requestPath.Equals("/api/v1/auth/logout-all", StringComparison.OrdinalIgnoreCase)
+                               || requestPath.Equals("/api/v1/auth/refresh", StringComparison.OrdinalIgnoreCase);
+                    if (!allowed)
+                        return false;
+                }
                 return true;
             }
             default:
@@ -676,8 +688,8 @@ public sealed class TokenAndSessionService : ITokenAndSessionService
         DateTime expiresAtUtc)
     {
         var jwtKey = _config["Jwt:Key"];
-        if (string.IsNullOrWhiteSpace(jwtKey) || jwtKey.Length < 16)
-            throw new InvalidOperationException("Jwt:Key is not configured.");
+        if (string.IsNullOrWhiteSpace(jwtKey) || Encoding.UTF8.GetByteCount(jwtKey) < 32)
+            throw new InvalidOperationException("Jwt:Key is not configured or shorter than 32 bytes.");
 
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey));
         var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
@@ -735,9 +747,9 @@ public sealed class TokenAndSessionService : ITokenAndSessionService
                     .AsNoTracking()
                     .FirstOrDefaultAsync(x => x.Id == session.ActorId, ct);
                 if (a == null || !a.IsActive)
-                    return (false, ClinicPortalAudience, new List<Claim>(), "SuperAdmin", null, null);
+                    return (false, SuperAdminAudience, new List<Claim>(), "SuperAdmin", null, null);
 
-                return (true, ClinicPortalAudience, BuildSuperAdminClaims(a), "SuperAdmin", null, a.PasswordChangedAtUtc);
+                return (true, SuperAdminAudience, BuildSuperAdminClaims(a), "SuperAdmin", null, a.PasswordChangedAtUtc);
             }
             default:
                 return (false, ClinicPortalAudience, new List<Claim>(), session.Role, session.ClinicId, null);

@@ -30,7 +30,7 @@ export const MyAppointmentsPage: React.FC<MyAppointmentsPageProps> = ({
   onToast,
 }) => {
   const { lang, t } = useI18n();
-  const [phoneInput, setPhoneInput] = useState(initialPhone || currentUser?.phone_local || "0795551234");
+  const [phoneInput, setPhoneInput] = useState(initialPhone || currentUser?.phone_local || "");
   const [refInput, setRefInput] = useState("");
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [loading, setLoading] = useState(false);

@@ -26,7 +26,9 @@ public interface IBookingTransactionService
     Task<BookingOperationResult<AppointmentResponseDto>> CreatePatientBookingAsync(
         CreateAppointmentRequest request,
         CancellationToken ct = default,
-        string? idempotencyKey = null);
+        string? idempotencyKey = null,
+        int? patientAccountId = null,
+        bool isAuthenticatedPatient = false);
 
     Task<BookingOperationResult<Appointment>> CreateManualClinicBookingAsync(
         int clinicId,
@@ -112,14 +114,26 @@ public class BookingTransactionService : IBookingTransactionService
     public async Task<BookingOperationResult<AppointmentResponseDto>> CreatePatientBookingAsync(
         CreateAppointmentRequest request,
         CancellationToken ct = default,
-        string? idempotencyKey = null)
+        string? idempotencyKey = null,
+        int? patientAccountId = null,
+        bool isAuthenticatedPatient = false)
     {
         var normalizedPhone = PhoneNormalizer.NormalizeJordanPhone(request.PatientPhone);
+        if (!System.Text.RegularExpressions.Regex.IsMatch(normalizedPhone, @"^07[789]\d{7}$"))
+        {
+            return BookingOperationResult<AppointmentResponseDto>.Fail(
+                StatusCodes.Status400BadRequest,
+                "INVALID_PHONE",
+                "رقم الهاتف الأردني غير صالح (يجب أن يبدأ بـ 077 أو 078 أو 079)");
+        }
+
         var cleanIdempotencyKey = string.IsNullOrWhiteSpace(idempotencyKey)
             ? null
             : idempotencyKey.Trim();
         if (cleanIdempotencyKey != null && cleanIdempotencyKey.Length > 100)
             cleanIdempotencyKey = cleanIdempotencyKey[..100];
+
+        var cleanPatientName = (request.PatientName ?? string.Empty).Trim();
 
         if (cleanIdempotencyKey != null)
         {
@@ -134,14 +148,29 @@ public class BookingTransactionService : IBookingTransactionService
                     a.IdempotencyKey == cleanIdempotencyKey, ct);
             if (existingByKey != null)
             {
-                return BookingOperationResult<AppointmentResponseDto>.Ok(
-                    ToAppointmentDto(
-                        existingByKey,
-                        existingByKey.Clinic?.NameAr ?? "",
-                        existingByKey.Clinic?.GoogleMapsUrl,
-                        existingByKey.Doctor?.FullNameAr ?? "",
-                        existingByKey.Doctor?.Specialty?.NameAr ?? ""),
-                    StatusCodes.Status200OK);
+                if (existingByKey.DoctorId != request.DoctorId ||
+                    existingByKey.AppointmentDate != request.AppointmentDate ||
+                    existingByKey.StartTime != request.StartTime ||
+                    !string.Equals(existingByKey.PatientName.Trim(), cleanPatientName, StringComparison.OrdinalIgnoreCase) ||
+                    (existingByKey.PatientAccountId.HasValue && patientAccountId != existingByKey.PatientAccountId))
+                {
+                    return BookingOperationResult<AppointmentResponseDto>.Fail(
+                        StatusCodes.Status409Conflict,
+                        "IDEMPOTENCY_KEY_CONFLICT",
+                        "مفتاح التكرار مستخدم مسبقاً ببيانات حجز مختلفة");
+                }
+
+                var replayDto = ToAppointmentDto(
+                    existingByKey,
+                    existingByKey.Clinic?.NameAr ?? "",
+                    existingByKey.Clinic?.GoogleMapsUrl,
+                    existingByKey.Doctor?.FullNameAr ?? "",
+                    existingByKey.Doctor?.Specialty?.NameAr ?? "");
+                if (!isAuthenticatedPatient)
+                {
+                    replayDto = replayDto with { PatientNotes = null, ClinicDecisionNote = null };
+                }
+                return BookingOperationResult<AppointmentResponseDto>.Ok(replayDto, StatusCodes.Status200OK);
             }
         }
         var isBlocked = await _db.BlockedPatients
@@ -156,12 +185,25 @@ public class BookingTransactionService : IBookingTransactionService
                 "رقم الهاتف محظور من إنشاء حجوزات جديدة");
         }
 
-        if (request.DurationMinutes.HasValue && (request.DurationMinutes.Value < 10 || request.DurationMinutes.Value > 240))
+        // Prevent active slot exhaustion per phone per clinic (10 active future bookings cap)
+        var today = _timeProvider.JordanToday;
+        var activeBookingsCount = await _db.Appointments
+            .AsNoTracking()
+            .CountAsync(a =>
+                a.ClinicId == request.ClinicId &&
+                a.PatientPhone == normalizedPhone &&
+                a.AppointmentDate >= today &&
+                a.Status != AppointmentStatus.CancelledByPatient &&
+                a.Status != AppointmentStatus.CancelledByClinic &&
+                a.Status != AppointmentStatus.RejectedByClinic &&
+                a.Status != AppointmentStatus.Completed &&
+                a.Status != AppointmentStatus.NoShow, ct);
+        if (activeBookingsCount >= 10)
         {
             return BookingOperationResult<AppointmentResponseDto>.Fail(
-                StatusCodes.Status400BadRequest,
-                "INVALID_DURATION",
-                "مدة الموعد يجب أن تكون بين 10 و240 دقيقة");
+                StatusCodes.Status429TooManyRequests,
+                "ACTIVE_BOOKING_LIMIT_REACHED",
+                "تم بلوغ الحد الأقصى للحجوزات النشطة في هذه العيادة");
         }
 
         var strategy = _db.Database.CreateExecutionStrategy();
@@ -182,6 +224,7 @@ public class BookingTransactionService : IBookingTransactionService
                     "العيادة أو الطبيب غير متاح");
             }
 
+            // Always derive appointment duration strictly on the server (ignore client DurationMinutes tampering)
             var durationMinutes = doctor.SlotDurationMinutes;
             if (request.TreatmentId.HasValue)
             {
@@ -195,11 +238,7 @@ public class BookingTransactionService : IBookingTransactionService
                         "TREATMENT_UNAVAILABLE",
                         "الخدمة أو العلاج المطلوب غير متاح في هذه العيادة");
                 }
-                durationMinutes = treatment.DurationMinutes ?? request.DurationMinutes ?? doctor.SlotDurationMinutes;
-            }
-            else if (request.DurationMinutes.HasValue)
-            {
-                durationMinutes = request.DurationMinutes.Value;
+                durationMinutes = treatment.DurationMinutes ?? doctor.SlotDurationMinutes;
             }
 
             var slotDuration = TimeSpan.FromMinutes(Math.Clamp(durationMinutes, 10, 240));
@@ -222,6 +261,18 @@ public class BookingTransactionService : IBookingTransactionService
                 if (raceExisting != null)
                 {
                     await tx.RollbackAsync(ct);
+                    if (raceExisting.DoctorId != request.DoctorId ||
+                        raceExisting.AppointmentDate != request.AppointmentDate ||
+                        raceExisting.StartTime != request.StartTime ||
+                        !string.Equals(raceExisting.PatientName.Trim(), cleanPatientName, StringComparison.OrdinalIgnoreCase) ||
+                        (raceExisting.PatientAccountId.HasValue && patientAccountId != raceExisting.PatientAccountId))
+                    {
+                        return BookingOperationResult<CreatedBookingPayload>.Fail(
+                            StatusCodes.Status409Conflict,
+                            "IDEMPOTENCY_KEY_CONFLICT",
+                            "مفتاح التكرار مستخدم مسبقاً ببيانات حجز مختلفة");
+                    }
+
                     return BookingOperationResult<CreatedBookingPayload>.Ok(
                         new CreatedBookingPayload(
                             raceExisting,
@@ -290,7 +341,8 @@ public class BookingTransactionService : IBookingTransactionService
                 BookingReference = await GenerateUniqueBookingReferenceAsync(utcNow, ct),
                 ClinicId = doctor.ClinicId,
                 DoctorId = doctor.Id,
-                PatientName = request.PatientName.Trim(),
+                PatientAccountId = patientAccountId,
+                PatientName = cleanPatientName,
                 PatientPhone = normalizedPhone,
                 VisitType = request.VisitType == 0 ? VisitType.NewVisit : request.VisitType,
                 PatientNotes = string.IsNullOrWhiteSpace(request.PatientNotes) ? null : request.PatientNotes.Trim(),
@@ -388,6 +440,13 @@ public class BookingTransactionService : IBookingTransactionService
         CancellationToken ct = default)
     {
         var normalizedPhone = PhoneNormalizer.NormalizeJordanPhone(request.PatientPhone);
+        if (!System.Text.RegularExpressions.Regex.IsMatch(normalizedPhone, @"^07[789]\d{7}$"))
+        {
+            return BookingOperationResult<Appointment>.Fail(
+                StatusCodes.Status400BadRequest,
+                "INVALID_PHONE",
+                "رقم الهاتف الأردني غير صالح (يجب أن يبدأ بـ 077 أو 078 أو 079)");
+        }
         var isBlocked = await _db.BlockedPatients
             .AsNoTracking()
             .IgnoreQueryFilters()
@@ -618,6 +677,12 @@ public class BookingTransactionService : IBookingTransactionService
             }
 
             var wasProposedByClinic = appt.Status == AppointmentStatus.RescheduleProposed;
+            var acceptedProposedSlot = wasProposedByClinic
+                && appt.ProposedDate.HasValue
+                && appt.ProposedStartTime.HasValue
+                && appt.ProposedDate.Value == request.NewDate
+                && appt.ProposedStartTime.Value == request.NewStartTime;
+
             appt.AppointmentDate = request.NewDate;
             appt.StartTime = request.NewStartTime;
             appt.EndTime = newEnd;
@@ -625,7 +690,7 @@ public class BookingTransactionService : IBookingTransactionService
             appt.ProposedStartTime = null;
             appt.ClinicDecisionNote = null;
 
-            var targetStatus = wasProposedByClinic
+            var targetStatus = acceptedProposedSlot
                 ? AppointmentStatus.Confirmed
                 : ((appt.Clinic?.AutoApproveBookings ?? true)
                     ? AppointmentStatus.Confirmed
@@ -636,7 +701,7 @@ public class BookingTransactionService : IBookingTransactionService
                 targetStatus,
                 StatusActorRole.Patient,
                 $"Patient:{appt.PatientPhone}",
-                wasProposedByClinic ? "AcceptClinicProposedSlot" : "PatientReschedule",
+                acceptedProposedSlot ? "AcceptClinicProposedSlot" : "PatientReschedule",
                 $"New slot: {request.NewDate:yyyy-MM-dd} {request.NewStartTime:hh\\:mm}",
                 "PatientPortal");
 

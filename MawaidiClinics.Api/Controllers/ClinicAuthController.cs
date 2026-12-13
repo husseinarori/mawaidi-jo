@@ -62,38 +62,12 @@ public class ClinicAuthController : ControllerBase
 
         if (user == null)
         {
-            // One-time safe migration compatibility if clinic existed before ClinicUser provisioning
-            var upper = key.ToUpperInvariant();
-            var clinicFallback = await db.Clinics
-                .FirstOrDefaultAsync(c => c.ClinicCode.ToUpper() == upper && c.IsActive, ct);
-
-            if (clinicFallback == null || !passwords.VerifyAndNeedsRehash(password, clinicFallback.PasswordHash, out var upgradedClinicHash))
-            {
-                await audit.LogAsync(
-                    SecurityActorTypes.Anonymous, key, clinicFallback?.Id,
-                    "ClinicLoginFailed", "ClinicUser", key, "Failed",
-                    new { reason = "InvalidCredentials", ipAddress }, ct);
-                return (null, null, StatusCodes.Status401Unauthorized, "اسم المستخدم أو كلمة المرور غير صحيحة");
-            }
-
-            if (upgradedClinicHash != null)
-                clinicFallback.PasswordHash = upgradedClinicHash;
-
-            user = new ClinicUser
-            {
-                ClinicId = clinicFallback.Id,
-                Clinic = clinicFallback,
-                FullName = clinicFallback.NameAr,
-                UsernameOrEmail = clinicFallback.ClinicCode,
-                PasswordHash = clinicFallback.PasswordHash,
-                Role = "ClinicOwner",
-                IsActive = true,
-                LastLoginAtUtc = utcNow,
-                CreatedAt = utcNow
-            };
-            db.ClinicUsers.Add(user);
-            await db.SaveChangesAsync(ct);
-            return (user, clinicFallback, StatusCodes.Status200OK, null);
+            var maskedId = TokenAndSessionService.ComputeSha256Hex(key)[..12];
+            await audit.LogAsync(
+                SecurityActorTypes.Anonymous, $"anon_{maskedId}", null,
+                "ClinicLoginFailed", "ClinicUser", $"hash_{maskedId}", "Failed",
+                new { reason = "InvalidCredentials", ipAddress }, ct);
+            return (null, null, StatusCodes.Status401Unauthorized, "اسم المستخدم أو كلمة المرور غير صحيحة");
         }
 
         if (!user.IsActive)
@@ -220,9 +194,10 @@ public class ClinicAuthController : ControllerBase
 
         if (admin == null)
         {
+            var maskedAdmin = TokenAndSessionService.ComputeSha256Hex(username)[..12];
             await _audit.LogAsync(
-                SecurityActorTypes.Anonymous, username, null,
-                "SuperAdminLoginFailed", "SuperAdminAccount", username, "Failed",
+                SecurityActorTypes.Anonymous, $"anon_{maskedAdmin}", null,
+                "SuperAdminLoginFailed", "SuperAdminAccount", $"hash_{maskedAdmin}", "Failed",
                 new { reason = "NotFound", ipAddress = ip }, ct);
             return Unauthorized(new { message = "اسم المستخدم أو كلمة مرور المدير العام غير صحيحة" });
         }
@@ -312,6 +287,10 @@ public class ClinicAuthController : ControllerBase
         var bootUser = _config["SuperAdminBootstrap:Username"] ?? _config["SuperAdmin:Username"];
         var bootPass = _config["SuperAdminBootstrap:Password"] ?? _config["SuperAdmin:Password"];
         if (string.IsNullOrWhiteSpace(bootUser) || string.IsNullOrWhiteSpace(bootPass))
+            return;
+
+        var bootStrength = _passwords.ValidatePasswordStrength(bootPass);
+        if (!bootStrength.IsValid)
             return;
 
         var admin = new SuperAdminAccount

@@ -510,6 +510,10 @@ public class ClinicPortalController : ControllerBase
         if (specialty == null)
             return BadRequest(new { message = "التخصص المختار غير موجود" });
 
+        var photoCheck = UrlSecurityValidator.ValidatePhotoUrl(req.PhotoUrl);
+        if (!photoCheck.IsValid)
+            return BadRequest(new { message = photoCheck.ErrorMessageAr });
+
         var doctor = new Doctor
         {
             ClinicId = clinicId.Value,
@@ -520,7 +524,7 @@ public class ClinicPortalController : ControllerBase
             SlotDurationMinutes = Math.Clamp(req.SlotDurationMinutes <= 0 ? 30 : req.SlotDurationMinutes, 10, 180),
             BioAr = string.IsNullOrWhiteSpace(req.BioAr) ? null : req.BioAr.Trim(),
             ExperienceYears = req.ExperienceYears,
-            PhotoUrl = string.IsNullOrWhiteSpace(req.PhotoUrl) ? null : req.PhotoUrl.Trim(),
+            PhotoUrl = photoCheck.NormalizedUrl,
             IsActive = req.IsActive ?? true
         };
 
@@ -572,6 +576,10 @@ public class ClinicPortalController : ControllerBase
         if (specialty == null)
             return BadRequest(new { message = "التخصص المختار غير موجود" });
 
+        var photoCheck = UrlSecurityValidator.ValidatePhotoUrl(req.PhotoUrl);
+        if (!photoCheck.IsValid)
+            return BadRequest(new { message = photoCheck.ErrorMessageAr });
+
         doctor.SpecialtyId = specialty.Id;
         doctor.Specialty = specialty;
         doctor.FullNameAr = req.FullNameAr.Trim();
@@ -580,7 +588,7 @@ public class ClinicPortalController : ControllerBase
         doctor.SlotDurationMinutes = Math.Clamp(req.SlotDurationMinutes <= 0 ? 30 : req.SlotDurationMinutes, 10, 180);
         doctor.BioAr = string.IsNullOrWhiteSpace(req.BioAr) ? null : req.BioAr.Trim();
         doctor.ExperienceYears = req.ExperienceYears;
-        doctor.PhotoUrl = string.IsNullOrWhiteSpace(req.PhotoUrl) ? null : req.PhotoUrl.Trim();
+        doctor.PhotoUrl = photoCheck.NormalizedUrl;
         if (req.IsActive.HasValue)
             doctor.IsActive = req.IsActive.Value;
 
@@ -887,9 +895,9 @@ public class ClinicPortalController : ControllerBase
         var clinicId = GetClinicId();
         if (clinicId == null) return Unauthorized();
 
-        var phone = (req.PatientPhone ?? "").Trim();
-        if (string.IsNullOrWhiteSpace(phone))
-            return BadRequest(new { message = "رقم الهاتف مطلوب" });
+        var phone = PhoneNormalizer.NormalizeJordanPhone(req.PatientPhone ?? "");
+        if (!System.Text.RegularExpressions.Regex.IsMatch(phone, @"^07[789]\d{7}$"))
+            return BadRequest(new { message = "رقم الهاتف الأردني غير صالح" });
 
         var existing = await _db.BlockedPatients
             .FirstOrDefaultAsync(b => b.ClinicId == clinicId.Value && b.PatientPhone == phone, ct);
@@ -915,7 +923,7 @@ public class ClinicPortalController : ControllerBase
         var clinicId = GetClinicId();
         if (clinicId == null) return Unauthorized();
 
-        var decoded = Uri.UnescapeDataString(phone).Trim();
+        var decoded = PhoneNormalizer.NormalizeJordanPhone(Uri.UnescapeDataString(phone));
         var existing = await _db.BlockedPatients
             .FirstOrDefaultAsync(b => b.ClinicId == clinicId.Value && b.PatientPhone == decoded, ct);
         if (existing == null)
@@ -1415,16 +1423,28 @@ public class ClinicPortalController : ControllerBase
         var clinic = await _db.Clinics.FirstOrDefaultAsync(c => c.Id == clinicId.Value, ct);
         if (clinic == null) return NotFound();
 
+        var mapsCheck = UrlSecurityValidator.ValidateGoogleMapsUrl(req.GoogleMapsUrl);
+        if (!mapsCheck.IsValid)
+            return BadRequest(new { message = mapsCheck.ErrorMessageAr });
+
+        var webhookCheck = UrlSecurityValidator.ValidateWebhookUrl(req.WebhookUrl, allowHttpLocalhost: _env.IsDevelopment());
+        if (!webhookCheck.IsValid)
+            return BadRequest(new { message = webhookCheck.ErrorMessageAr });
+
         clinic.AutoApproveBookings = req.AutoApproveBookings;
-        clinic.GoogleMapsUrl = string.IsNullOrWhiteSpace(req.GoogleMapsUrl) ? null : req.GoogleMapsUrl.Trim();
-        clinic.WebhookUrl = string.IsNullOrWhiteSpace(req.WebhookUrl) ? null : req.WebhookUrl.Trim();
+        if (req.MaxPatientsPerHour.HasValue)
+            clinic.MaxPatientsPerHour = Math.Clamp(req.MaxPatientsPerHour.Value, 1, 12);
+        clinic.GoogleMapsUrl = mapsCheck.NormalizedUrl;
+        clinic.WebhookUrl = webhookCheck.NormalizedUrl;
 
         await _db.SaveChangesAsync(ct);
-        await _audit.LogHttpActorAsync("ClinicSettingsUpdated", "Clinic", clinic.Id.ToString(), "Success", clinicId, new { clinic.AutoApproveBookings }, ct);
+        await _audit.LogHttpActorAsync("ClinicSettingsUpdated", "Clinic", clinic.Id.ToString(), "Success", clinicId,
+            new { clinic.AutoApproveBookings, clinic.MaxPatientsPerHour }, ct);
         return Ok(new
         {
             message = "تم تحديث إعدادات العيادة بنجاح",
             clinic.AutoApproveBookings,
+            clinic.MaxPatientsPerHour,
             clinic.GoogleMapsUrl,
             clinic.WebhookUrl
         });

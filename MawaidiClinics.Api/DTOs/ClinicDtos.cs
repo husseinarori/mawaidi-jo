@@ -124,7 +124,8 @@ public record ManualAppointmentRequest(
 public record UpdateClinicSettingsRequest(
     bool AutoApproveBookings,
     string? GoogleMapsUrl,
-    string? WebhookUrl
+    string? WebhookUrl,
+    int? MaxPatientsPerHour = null
 );
 
 public record CancelClinicAppointmentRequest(string? ReasonAr);
