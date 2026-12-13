@@ -4,9 +4,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:mawaidi_mobile_app/core/config/api_config.dart';
+import 'package:mawaidi_mobile_app/core/utils/input_validators.dart';
 import 'package:mawaidi_mobile_app/data/models/patient_models.dart';
 import 'package:mawaidi_mobile_app/data/services/api_client.dart';
 import 'package:mawaidi_mobile_app/data/services/session_service.dart';
+import 'package:mawaidi_mobile_app/features/auth/patient_auth_screen.dart';
 import 'package:mawaidi_mobile_app/features/booking/booking_flow_screen.dart';
 import 'package:mawaidi_mobile_app/state/app_state.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -318,5 +320,65 @@ void main() {
   test('ApiConfig resolves valid default baseUrl cleanly', () {
     expect(ApiConfig.baseUrl, startsWith('http'));
     expect(ApiConfig.baseUrl, endsWith('/api/v1'));
+  });
+
+  test('InputValidators.isValidFullName validates Arabic/English names cleanly', () {
+    expect(InputValidators.isValidFullName('سارة محمد'), isTrue);
+    expect(InputValidators.isValidFullName('Ahmad Ali'), isTrue);
+    expect(InputValidators.isValidFullName('أ'), isFalse);
+    expect(InputValidators.isValidFullName('   '), isFalse);
+    expect(InputValidators.isValidFullName('0791234567'), isFalse);
+  });
+
+  testWidgets('Registration Full Name uses TextInputType.name and never inherits phone keypad after toggling from Sign In', (tester) async {
+    final state = AppState(
+      sessionService: SessionService(tokenStore: InMemorySecureTokenStore()),
+      httpClient: MockClient((_) async => _jsonRes({}, 200)),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PatientAuthScreen(appState: state),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Focus phone field on Sign In first
+    final loginPhoneFinder = find.byKey(const ValueKey('auth_phone_number'));
+    await tester.tap(loginPhoneFinder);
+    await tester.pumpAndSettle();
+    final loginPhoneEditable = tester.widget<EditableText>(
+      find.descendant(of: loginPhoneFinder, matching: find.byType(EditableText)),
+    );
+    expect(loginPhoneEditable.keyboardType, TextInputType.phone);
+
+    // Switch to Register tab
+    await tester.tap(find.text('حساب جديد'));
+    await tester.pumpAndSettle();
+
+    final fullNameFinder = find.byKey(const ValueKey('register_full_name'));
+    expect(fullNameFinder, findsOneWidget);
+
+    final fullNameEditable = tester.widget<EditableText>(
+      find.descendant(of: fullNameFinder, matching: find.byType(EditableText)),
+    );
+    expect(fullNameEditable.keyboardType, TextInputType.name);
+    expect(fullNameEditable.textCapitalization, TextCapitalization.words);
+    expect(fullNameEditable.textInputAction, TextInputAction.next);
+
+    final regPhoneEditable = tester.widget<EditableText>(
+      find.descendant(of: find.byKey(const ValueKey('auth_phone_number')), matching: find.byType(EditableText)),
+    );
+    expect(regPhoneEditable.keyboardType, TextInputType.phone);
+    expect(regPhoneEditable.textInputAction, TextInputAction.next);
+
+    // Numeric-only input in Full Name fails validation cleanly
+    await tester.enterText(fullNameFinder, '12345');
+    await tester.pumpAndSettle();
+    expect(find.text('يرجى إدخال الاسم الكامل (حرفان على الأقل)'), findsOneWidget);
+
+    await tester.enterText(fullNameFinder, 'محمد العبدالله');
+    await tester.pumpAndSettle();
+    expect(find.text('يرجى إدخال الاسم الكامل (حرفان على الأقل)'), findsNothing);
   });
 }

@@ -30,7 +30,12 @@ class ProfileScreen extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               TextField(
+                key: const ValueKey('profile_edit_full_name'),
                 controller: nameCtrl,
+                keyboardType: TextInputType.name,
+                textCapitalization: TextCapitalization.words,
+                textInputAction: TextInputAction.next,
+                autofillHints: const [AutofillHints.name],
                 onChanged: (_) => setDialog(() {}),
                 decoration: InputDecoration(
                   labelText: AppStrings.tr(lang, 'الاسم الكامل', 'Full Name'),
@@ -38,8 +43,13 @@ class ProfileScreen extends StatelessWidget {
               ),
               const SizedBox(height: 12),
               TextField(
+                key: const ValueKey('profile_edit_email'),
                 controller: emailCtrl,
                 keyboardType: TextInputType.emailAddress,
+                textCapitalization: TextCapitalization.none,
+                autocorrect: false,
+                textInputAction: TextInputAction.done,
+                autofillHints: const [AutofillHints.email],
                 decoration: InputDecoration(
                   labelText: AppStrings.tr(lang, 'البريد الإلكتروني (اختياري)', 'Email (optional)'),
                 ),
@@ -107,6 +117,8 @@ class ProfileScreen extends StatelessWidget {
               TextField(
                 controller: currentCtrl,
                 obscureText: true,
+                keyboardType: TextInputType.visiblePassword,
+                textInputAction: TextInputAction.next,
                 decoration: InputDecoration(
                   labelText: AppStrings.tr(lang, 'كلمة المرور الحالية', 'Current Password'),
                 ),
@@ -115,6 +127,8 @@ class ProfileScreen extends StatelessWidget {
               TextField(
                 controller: newCtrl,
                 obscureText: true,
+                keyboardType: TextInputType.visiblePassword,
+                textInputAction: TextInputAction.next,
                 decoration: InputDecoration(
                   labelText: AppStrings.tr(lang, 'كلمة المرور الجديدة', 'New Password'),
                   helperText: AppStrings.tr(
@@ -128,6 +142,8 @@ class ProfileScreen extends StatelessWidget {
               TextField(
                 controller: confirmCtrl,
                 obscureText: true,
+                keyboardType: TextInputType.visiblePassword,
+                textInputAction: TextInputAction.done,
                 decoration: InputDecoration(
                   labelText: AppStrings.tr(lang, 'تأكيد كلمة المرور الجديدة', 'Confirm New Password'),
                 ),
@@ -415,6 +431,8 @@ class ProfileScreen extends StatelessWidget {
               TextField(
                 controller: passCtrl,
                 obscureText: true,
+                keyboardType: TextInputType.visiblePassword,
+                textInputAction: TextInputAction.next,
                 decoration: InputDecoration(
                   labelText: AppStrings.tr(lang, 'أدخل كلمة المرور للتأكيد', 'Enter password to confirm'),
                 ),
@@ -423,6 +441,8 @@ class ProfileScreen extends StatelessWidget {
               TextField(
                 controller: reasonCtrl,
                 maxLines: 2,
+                keyboardType: TextInputType.multiline,
+                textCapitalization: TextCapitalization.sentences,
                 decoration: InputDecoration(
                   labelText: AppStrings.tr(lang, 'سبب الحذف (اختياري)', 'Reason (optional)'),
                 ),

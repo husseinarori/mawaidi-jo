@@ -22,6 +22,7 @@ class PatientAuthScreen extends StatefulWidget {
 }
 
 class _PatientAuthScreenState extends State<PatientAuthScreen> {
+  final _formKey = GlobalKey<FormState>();
   bool _isRegister = false;
   bool _loading = false;
   bool _obscure = true;
@@ -31,6 +32,11 @@ class _PatientAuthScreenState extends State<PatientAuthScreen> {
   final _phoneCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
   final _passwordCtrl = TextEditingController();
+
+  final _nameFocus = FocusNode();
+  final _phoneFocus = FocusNode();
+  final _emailFocus = FocusNode();
+  final _passwordFocus = FocusNode();
 
   @override
   void initState() {
@@ -49,6 +55,10 @@ class _PatientAuthScreenState extends State<PatientAuthScreen> {
     _phoneCtrl.dispose();
     _emailCtrl.dispose();
     _passwordCtrl.dispose();
+    _nameFocus.dispose();
+    _phoneFocus.dispose();
+    _emailFocus.dispose();
+    _passwordFocus.dispose();
     super.dispose();
   }
 
@@ -59,6 +69,20 @@ class _PatientAuthScreenState extends State<PatientAuthScreen> {
     final name = _nameCtrl.text.trim();
     final email = _emailCtrl.text.trim();
 
+    _formKey.currentState?.validate();
+
+    if (_isRegister && !InputValidators.isValidFullName(name)) {
+      setState(() {
+        _error = AppStrings.tr(
+          lang,
+          'يرجى إدخال الاسم الكامل بشكل صحيح (حرفان على الأقل)',
+          'Please enter a valid full name (at least 2 letters)',
+        );
+      });
+      _nameFocus.requestFocus();
+      return;
+    }
+
     if (!InputValidators.isValidJordanPhone(phone)) {
       setState(() {
         _error = AppStrings.tr(
@@ -67,20 +91,16 @@ class _PatientAuthScreenState extends State<PatientAuthScreen> {
           'Please enter a valid Jordanian phone number (e.g. 079xxxxxxx)',
         );
       });
+      _phoneFocus.requestFocus();
       return;
     }
 
     if (_isRegister) {
-      if (name.length < 2) {
-        setState(() {
-          _error = AppStrings.tr(lang, 'يرجى إدخال الاسم الكامل', 'Please enter your full name');
-        });
-        return;
-      }
       if (!InputValidators.isValidOptionalEmail(email)) {
         setState(() {
           _error = AppStrings.tr(lang, 'صيغة البريد الإلكتروني غير صالحة', 'Invalid email address');
         });
+        _emailFocus.requestFocus();
         return;
       }
       if (!InputValidators.isStrongRegistrationPassword(pass)) {
@@ -91,6 +111,7 @@ class _PatientAuthScreenState extends State<PatientAuthScreen> {
             'Password must be at least 8 characters and include letters and numbers',
           );
         });
+        _passwordFocus.requestFocus();
         return;
       }
     } else if (pass.length < 6) {
@@ -101,6 +122,7 @@ class _PatientAuthScreenState extends State<PatientAuthScreen> {
           'Please enter your password',
         );
       });
+      _passwordFocus.requestFocus();
       return;
     }
 
@@ -169,100 +191,163 @@ class _PatientAuthScreenState extends State<PatientAuthScreen> {
                     borderRadius: BorderRadius.circular(20),
                     border: Border.all(color: MwdColors.border),
                   ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      SegmentedButton<bool>(
-                        segments: [
-                          ButtonSegment(
-                            value: false,
-                            label: Text(AppStrings.tr(lang, 'تسجيل الدخول', 'Sign In')),
+                  child: Form(
+                    key: _formKey,
+                    autovalidateMode: AutovalidateMode.onUserInteraction,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SegmentedButton<bool>(
+                          segments: [
+                            ButtonSegment(
+                              value: false,
+                              label: Text(AppStrings.tr(lang, 'تسجيل الدخول', 'Sign In')),
+                            ),
+                            ButtonSegment(
+                              value: true,
+                              label: Text(AppStrings.tr(lang, 'حساب جديد', 'Register')),
+                            ),
+                          ],
+                          selected: {_isRegister},
+                          onSelectionChanged: (s) {
+                            // Unfocus active field so Android IME does not retain the previous keypad type across tabs.
+                            FocusManager.instance.primaryFocus?.unfocus();
+                            setState(() {
+                              _isRegister = s.first;
+                              _error = null;
+                            });
+                          },
+                        ),
+                        const SizedBox(height: 18),
+                        if (_error != null) ...[
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: MwdColors.badBg,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: MwdColors.badBorder),
+                            ),
+                            child: Text(
+                              _error!,
+                              style: const TextStyle(color: MwdColors.badFg, fontSize: 13),
+                            ),
                           ),
-                          ButtonSegment(
-                            value: true,
-                            label: Text(AppStrings.tr(lang, 'حساب جديد', 'Register')),
-                          ),
+                          const SizedBox(height: 14),
                         ],
-                        selected: {_isRegister},
-                        onSelectionChanged: (s) => setState(() {
-                          _isRegister = s.first;
-                          _error = null;
-                        }),
-                      ),
-                      const SizedBox(height: 18),
-                      if (_error != null) ...[
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: MwdColors.badBg,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: MwdColors.badBorder),
+                        if (_isRegister) ...[
+                          TextFormField(
+                            key: const ValueKey('register_full_name'),
+                            controller: _nameCtrl,
+                            focusNode: _nameFocus,
+                            keyboardType: TextInputType.name,
+                            textCapitalization: TextCapitalization.words,
+                            textInputAction: TextInputAction.next,
+                            autofillHints: const [AutofillHints.name],
+                            onFieldSubmitted: (_) => _phoneFocus.requestFocus(),
+                            validator: (v) => InputValidators.isValidFullName(v ?? '')
+                                ? null
+                                : AppStrings.tr(
+                                    lang,
+                                    'يرجى إدخال الاسم الكامل (حرفان على الأقل)',
+                                    'Please enter your full name (at least 2 letters)',
+                                  ),
+                            decoration: InputDecoration(
+                              labelText: AppStrings.tr(lang, 'الاسم الكامل', 'Full Name'),
+                              prefixIcon: const Icon(Icons.person_outline_rounded),
+                            ),
                           ),
-                          child: Text(
-                            _error!,
-                            style: const TextStyle(color: MwdColors.badFg, fontSize: 13),
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                      ],
-                      if (_isRegister) ...[
-                        TextField(
-                          controller: _nameCtrl,
+                          const SizedBox(height: 12),
+                        ],
+                        TextFormField(
+                          key: const ValueKey('auth_phone_number'),
+                          controller: _phoneCtrl,
+                          focusNode: _phoneFocus,
+                          keyboardType: TextInputType.phone,
+                          textInputAction: TextInputAction.next,
+                          autofillHints: const [AutofillHints.telephoneNumber],
+                          onFieldSubmitted: (_) =>
+                              (_isRegister ? _emailFocus : _passwordFocus).requestFocus(),
+                          validator: (v) {
+                            final raw = (v ?? '').trim();
+                            if (raw.isEmpty || InputValidators.isValidJordanPhone(raw)) {
+                              return null;
+                            }
+                            return AppStrings.tr(
+                              lang,
+                              'يرجى إدخال رقم هاتف أردني صحيح (مثل 079xxxxxxx)',
+                              'Please enter a valid Jordanian phone number (e.g. 079xxxxxxx)',
+                            );
+                          },
                           decoration: InputDecoration(
-                            labelText: AppStrings.tr(lang, 'الاسم الكامل', 'Full Name'),
-                            prefixIcon: const Icon(Icons.person_outline_rounded),
+                            labelText: AppStrings.tr(lang, 'رقم الهاتف (07X)', 'Phone Number (07X)'),
+                            prefixIcon: const Icon(Icons.phone_outlined),
                           ),
                         ),
                         const SizedBox(height: 12),
-                      ],
-                      TextField(
-                        controller: _phoneCtrl,
-                        keyboardType: TextInputType.phone,
-                        decoration: InputDecoration(
-                          labelText: AppStrings.tr(lang, 'رقم الهاتف (07X)', 'Phone Number (07X)'),
-                          prefixIcon: const Icon(Icons.phone_outlined),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      if (_isRegister) ...[
-                        TextField(
-                          controller: _emailCtrl,
-                          keyboardType: TextInputType.emailAddress,
+                        if (_isRegister) ...[
+                          TextFormField(
+                            key: const ValueKey('register_email'),
+                            controller: _emailCtrl,
+                            focusNode: _emailFocus,
+                            keyboardType: TextInputType.emailAddress,
+                            textCapitalization: TextCapitalization.none,
+                            autocorrect: false,
+                            textInputAction: TextInputAction.next,
+                            autofillHints: const [AutofillHints.email],
+                            onFieldSubmitted: (_) => _passwordFocus.requestFocus(),
+                            validator: (v) => InputValidators.isValidOptionalEmail(v ?? '')
+                                ? null
+                                : AppStrings.tr(
+                                    lang,
+                                    'صيغة البريد الإلكتروني غير صالحة',
+                                    'Invalid email address',
+                                  ),
+                            decoration: InputDecoration(
+                              labelText: AppStrings.tr(lang, 'البريد الإلكتروني (اختياري)', 'Email (optional)'),
+                              prefixIcon: const Icon(Icons.email_outlined),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                        ],
+                        TextFormField(
+                          key: const ValueKey('auth_password'),
+                          controller: _passwordCtrl,
+                          focusNode: _passwordFocus,
+                          keyboardType: TextInputType.visiblePassword,
+                          textInputAction: TextInputAction.done,
+                          autofillHints: [
+                            _isRegister ? AutofillHints.newPassword : AutofillHints.password,
+                          ],
+                          obscureText: _obscure,
+                          onFieldSubmitted: (_) {
+                            if (!_loading) _submit();
+                          },
                           decoration: InputDecoration(
-                            labelText: AppStrings.tr(lang, 'البريد الإلكتروني (اختياري)', 'Email (optional)'),
-                            prefixIcon: const Icon(Icons.email_outlined),
+                            labelText: AppStrings.tr(lang, 'كلمة المرور', 'Password'),
+                            prefixIcon: const Icon(Icons.lock_outline_rounded),
+                            suffixIcon: IconButton(
+                              onPressed: () => setState(() => _obscure = !_obscure),
+                              icon: Icon(_obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                            ),
                           ),
                         ),
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 18),
+                        FilledButton(
+                          onPressed: _loading ? null : _submit,
+                          child: _loading
+                              ? const SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                                )
+                              : Text(
+                                  _isRegister
+                                      ? AppStrings.tr(lang, 'إنشاء حساب', 'Create Account')
+                                      : AppStrings.tr(lang, 'تسجيل الدخول', 'Sign In'),
+                                ),
+                        ),
                       ],
-                      TextField(
-                        controller: _passwordCtrl,
-                        obscureText: _obscure,
-                        decoration: InputDecoration(
-                          labelText: AppStrings.tr(lang, 'كلمة المرور', 'Password'),
-                          prefixIcon: const Icon(Icons.lock_outline_rounded),
-                          suffixIcon: IconButton(
-                            onPressed: () => setState(() => _obscure = !_obscure),
-                            icon: Icon(_obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 18),
-                      FilledButton(
-                        onPressed: _loading ? null : _submit,
-                        child: _loading
-                            ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                              )
-                            : Text(
-                                _isRegister
-                                    ? AppStrings.tr(lang, 'إنشاء حساب', 'Create Account')
-                                    : AppStrings.tr(lang, 'تسجيل الدخول', 'Sign In'),
-                              ),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
                 if (widget.allowGuest) ...[

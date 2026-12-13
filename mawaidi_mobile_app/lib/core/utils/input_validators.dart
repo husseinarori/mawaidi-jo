@@ -2,6 +2,12 @@
 class InputValidators {
   static final RegExp _jordanPhoneRe = RegExp(r'^(?:\+?962|00962|0)?7[789]\d{7}$');
   static final RegExp _emailRe = RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]{2,}$');
+  static final RegExp _hasLetterRe = RegExp(r'[\p{L}]', unicode: true);
+
+  static bool isValidFullName(String raw) {
+    final trimmed = raw.trim();
+    return trimmed.length >= 2 && trimmed.length <= 120 && _hasLetterRe.hasMatch(trimmed);
+  }
 
   static bool isValidJordanPhone(String raw) {
     final compact = raw.replaceAll(RegExp(r'[\s\-()]+'), '').trim();
