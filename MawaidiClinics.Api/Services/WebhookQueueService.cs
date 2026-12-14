@@ -30,6 +30,19 @@ public class InMemoryWebhookQueue : IWebhookQueue
         => _channel.Reader.ReadAllAsync(ct);
 }
 
+public sealed class NoOpWebhookQueue : IWebhookQueue
+{
+    public ValueTask EnqueueAsync(WebhookJob job, CancellationToken ct = default)
+        => ValueTask.CompletedTask;
+
+    public async IAsyncEnumerable<WebhookJob> ReadAllAsync(
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        await Task.CompletedTask;
+        yield break;
+    }
+}
+
 public class WebhookBackgroundWorker : BackgroundService
 {
     private readonly IWebhookQueue _queue;

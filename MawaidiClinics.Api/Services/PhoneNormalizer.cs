@@ -15,4 +15,10 @@ public static partial class PhoneNormalizer
             p = "0" + p[3..];
         return p;
     }
+
+    public static bool IsValidJordanPhone(string? normalizedOrRaw)
+    {
+        var normalized = NormalizeJordanPhone(normalizedOrRaw);
+        return Regex.IsMatch(normalized, @"^07[789]\d{7}$");
+    }
 }

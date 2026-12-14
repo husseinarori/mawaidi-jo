@@ -1,9 +1,9 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
-using System.Text.RegularExpressions;
 using MawaidiClinics.Api.Data;
 using MawaidiClinics.Api.DTOs;
+using MawaidiClinics.Api.Helpers;
 using MawaidiClinics.Api.Models;
 using MawaidiClinics.Api.Security;
 using MawaidiClinics.Api.Services;
@@ -41,8 +41,8 @@ public class PatientAuthAndPortalController : ControllerBase
     private static string NormalizeJordanPhone(string raw)
         => PhoneNormalizer.NormalizeJordanPhone(raw);
 
-    private static bool IsValidJordanPhone(string phone) =>
-        Regex.IsMatch(phone, @"^07[789]\d{7}$");
+    private static bool IsValidJordanPhone(string phone)
+        => PhoneNormalizer.IsValidJordanPhone(phone);
 
     private string? GetPatientPhone() => User.FindFirst("patientPhone")?.Value;
 
@@ -276,6 +276,7 @@ public class PatientAuthAndPortalController : ControllerBase
 
         var clinics = await _db.Clinics
             .AsNoTracking()
+            .AsSplitQuery()
             .Include(c => c.CityArea)
             .Include(c => c.Doctors.Where(d => d.IsActive))
                 .ThenInclude(d => d.Schedules)
@@ -284,7 +285,7 @@ public class PatientAuthAndPortalController : ControllerBase
 
         var dtoList = clinics
             .OrderBy(c => favClinicIds.IndexOf(c.Id))
-            .Select(c => PatientBookingController.ToClinicSummaryDto(c))
+            .Select(c => DomainMappers.ToClinicSummaryDto(c))
             .ToList();
 
         return Ok(dtoList);

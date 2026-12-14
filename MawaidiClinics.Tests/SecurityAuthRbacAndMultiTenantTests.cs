@@ -1046,4 +1046,101 @@ public class SecurityAuthRbacAndMultiTenantTests
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", ownerTok);
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/portal/dashboard")).StatusCode);
     }
+
+    [Fact]
+    public async Task SuperAdmin_CreateAndUpdateClinic_ValidatesInputs_And_PersistsClinic()
+    {
+        var world = await PrepareSecurityWorldAsync();
+        await using var factory = new MawaidiSecurityWebFactory();
+        using var client = factory.CreateClient();
+
+        // Static portal HTML serves the modal error container & submit button cleanly
+        var adminHtml = await client.GetStringAsync("/super-admin.html");
+        Assert.Contains("id=\"clinicModalMsg\"", adminHtml);
+        Assert.Contains("id=\"saveClinicSubmitBtn\"", adminHtml);
+
+        var admLogin = await client.PostAsJsonAsync("/api/v1/auth/admin-login", new
+        {
+            username = "secadmin",
+            password = "SuperAdmin@123"
+        });
+        admLogin.EnsureSuccessStatusCode();
+        var admTok = (await admLogin.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString()!;
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", admTok);
+
+        var clinicsBefore = await client.GetFromJsonAsync<JsonElement>("/api/v1/admin/clinics");
+        var validAreaId = clinicsBefore.EnumerateArray().First(c => c.GetProperty("id").GetInt32() == world.ClinicAId).GetProperty("cityAreaId").GetInt32();
+
+        // Whitespace NameAr is rejected cleanly with 400 + Arabic message
+        var whitespaceNameRes = await client.PostAsJsonAsync("/api/v1/admin/clinics", new
+        {
+            nameAr = "   ",
+            nameEn = "",
+            bioAr = "",
+            cityAreaId = validAreaId,
+            addressAr = "عمّان - شارع مكة",
+            phone = "0795550101",
+            clinicCode = "CLN-WHITE",
+            initialPassword = "ClinicPass!2026",
+            autoApproveBookings = false,
+            maxPatientsPerHour = 4
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, whitespaceNameRes.StatusCode);
+
+        // Valid clinic creation without NameEn or GoogleMapsUrl succeeds and persists
+        var createRes = await client.PostAsJsonAsync("/api/v1/admin/clinics", new
+        {
+            nameAr = "عيادة الشفاء التخصصية",
+            nameEn = "",
+            bioAr = "",
+            cityAreaId = validAreaId,
+            addressAr = "عمّان - الدوار الخامس",
+            googleMapsUrl = (string?)null,
+            phone = "0795550199",
+            clinicCode = "CLN-9123",
+            initialPassword = "ClinicPass!2026",
+            autoApproveBookings = true,
+            maxPatientsPerHour = 6
+        });
+        Assert.Equal(HttpStatusCode.OK, createRes.StatusCode);
+        var createdJson = await createRes.Content.ReadFromJsonAsync<JsonElement>();
+        var createdId = createdJson.GetProperty("id").GetInt32();
+        Assert.Equal("CLN-9123", createdJson.GetProperty("clinicCode").GetString());
+
+        // Duplicate ClinicCode returns 409 Conflict with Arabic message
+        var dupRes = await client.PostAsJsonAsync("/api/v1/admin/clinics", new
+        {
+            nameAr = "عيادة مكررة",
+            nameEn = "",
+            bioAr = "",
+            cityAreaId = validAreaId,
+            addressAr = "عمّان",
+            phone = "0795550188",
+            clinicCode = "cln-9123",
+            initialPassword = "ClinicPass!2026",
+            autoApproveBookings = false,
+            maxPatientsPerHour = 4
+        });
+        Assert.Equal(HttpStatusCode.Conflict, dupRes.StatusCode);
+
+        // UpdateClinic rejects nonexistent CityAreaId cleanly with 400 (instead of FK 500)
+        var badUpdateRes = await client.PutAsJsonAsync($"/api/v1/admin/clinics/{createdId}", new
+        {
+            nameAr = "عيادة الشفاء المحدثة",
+            nameEn = "Shifa Clinic",
+            bioAr = "",
+            cityAreaId = 999999,
+            addressAr = "عمّان - الدوار الخامس",
+            googleMapsUrl = (string?)null,
+            phone = "0795550199",
+            isActive = true,
+            autoApproveBookings = true,
+            maxPatientsPerHour = 6
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, badUpdateRes.StatusCode);
+
+        // Appears in admin clinics listing
+        var clinicsAfter = await client.GetFromJsonAsync<JsonElement>("/api/v1/admin/clinics");
+        Assert.Contains(clinicsAfter.EnumerateArray(), c => c.GetProperty("clinicCode").GetString() == "CLN-9123");
+    }
 }

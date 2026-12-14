@@ -88,19 +88,6 @@ public record ExternalAppointmentStatusUpdateRequest(
     string? ExternalClinicAppointmentId
 );
 
-public record ClinicLoginRequest(
-    [Required] string ClinicCode,
-    [Required] string Password
-);
-
-public record ClinicLoginResponse(
-    string Token,
-    int ClinicId,
-    string ClinicCode,
-    string NameAr,
-    bool AutoApproveBookings
-);
-
 public record RejectAppointmentRequest(string? ReasonAr);
 
 public record ProposeRescheduleRequest(

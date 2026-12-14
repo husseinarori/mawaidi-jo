@@ -15,120 +15,29 @@ namespace MawaidiClinics.Api.Controllers;
 public class ClinicAuthController : ControllerBase
 {
     private readonly AppDbContext _db;
-    private readonly IConfiguration _config;
     private readonly IPasswordSecurityService _passwords;
     private readonly ITokenAndSessionService _tokens;
     private readonly IAuditLogService _audit;
     private readonly IJordanTimeProvider _timeProvider;
+    private readonly IClinicAuthService _clinicAuth;
+    private readonly ISuperAdminBootstrapService _superAdminBootstrap;
 
     public ClinicAuthController(
         AppDbContext db,
-        IConfiguration config,
         IPasswordSecurityService passwords,
         ITokenAndSessionService tokens,
         IAuditLogService audit,
-        IJordanTimeProvider timeProvider)
+        IJordanTimeProvider timeProvider,
+        IClinicAuthService clinicAuth,
+        ISuperAdminBootstrapService superAdminBootstrap)
     {
         _db = db;
-        _config = config;
         _passwords = passwords;
         _tokens = tokens;
         _audit = audit;
         _timeProvider = timeProvider;
-    }
-
-    internal static async Task<(ClinicUser? User, Clinic? Clinic, int StatusCode, string? ErrorMessage)> AuthenticateClinicUserAsync(
-        AppDbContext db,
-        IPasswordSecurityService passwords,
-        IAuditLogService audit,
-        IJordanTimeProvider timeProvider,
-        string? identifier,
-        string password,
-        string? ipAddress,
-        CancellationToken ct)
-    {
-        var key = (identifier ?? string.Empty).Trim();
-        if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(password))
-        {
-            return (null, null, StatusCodes.Status400BadRequest, "يرجى إدخال اسم المستخدم أو رمز العيادة وكلمة المرور");
-        }
-
-        var utcNow = timeProvider.UtcNow;
-        var lower = key.ToLowerInvariant();
-        var user = await db.ClinicUsers
-            .IgnoreQueryFilters()
-            .Include(u => u.Clinic)
-            .FirstOrDefaultAsync(u => u.UsernameOrEmail.ToLower() == lower, ct);
-
-        if (user == null)
-        {
-            var maskedId = TokenAndSessionService.ComputeSha256Hex(key)[..12];
-            await audit.LogAsync(
-                SecurityActorTypes.Anonymous, $"anon_{maskedId}", null,
-                "ClinicLoginFailed", "ClinicUser", $"hash_{maskedId}", "Failed",
-                new { reason = "InvalidCredentials", ipAddress }, ct);
-            return (null, null, StatusCodes.Status401Unauthorized, "اسم المستخدم أو كلمة المرور غير صحيحة");
-        }
-
-        if (!user.IsActive)
-        {
-            await audit.LogAsync(
-                SecurityActorTypes.ClinicUser, user.Id.ToString(), user.ClinicId,
-                "ClinicLoginFailed", "ClinicUser", user.Id.ToString(), "Denied",
-                new { reason = "AccountDisabled", ipAddress }, ct);
-            return (null, null, StatusCodes.Status403Forbidden, "تم إيقاف هذا الحساب، يرجى مراجعة مدير العيادة");
-        }
-
-        if (user.Clinic == null || !user.Clinic.IsActive)
-        {
-            await audit.LogAsync(
-                SecurityActorTypes.ClinicUser, user.Id.ToString(), user.ClinicId,
-                "ClinicLoginFailed", "ClinicUser", user.Id.ToString(), "Denied",
-                new { reason = "ClinicDisabled", ipAddress }, ct);
-            return (null, null, StatusCodes.Status403Forbidden, "العيادة غير مفعلة حالياً");
-        }
-
-        if (passwords.IsLockedOut(user.LockoutEndUtc, utcNow))
-        {
-            await audit.LogAsync(
-                SecurityActorTypes.ClinicUser, user.Id.ToString(), user.ClinicId,
-                "ClinicLoginLockedOut", "ClinicUser", user.Id.ToString(), "LockedOut",
-                new { lockoutEndUtc = user.LockoutEndUtc, ipAddress }, ct);
-            return (null, null, StatusCodes.Status423Locked, "تم قفل الحساب مؤقتاً بسبب تكرار محاولات الدخول الفاشلة. يرجى المحاولة لاحقاً");
-        }
-
-        if (!passwords.VerifyAndNeedsRehash(password, user.PasswordHash, out var upgradedHash))
-        {
-            var failed = user.FailedLoginCount;
-            var lockoutEnd = user.LockoutEndUtc;
-            var lockedNow = passwords.RecordFailedAttempt(ref failed, ref lockoutEnd, utcNow);
-            user.FailedLoginCount = failed;
-            user.LockoutEndUtc = lockoutEnd;
-            await db.SaveChangesAsync(ct);
-
-            await audit.LogAsync(
-                SecurityActorTypes.ClinicUser, user.Id.ToString(), user.ClinicId,
-                lockedNow ? "AccountLockedOut" : "ClinicLoginFailed",
-                "ClinicUser", user.Id.ToString(),
-                lockedNow ? "LockedOut" : "Failed",
-                new { failedCount = failed, ipAddress }, ct);
-
-            return lockedNow
-                ? (null, null, StatusCodes.Status423Locked, "تم قفل الحساب مؤقتاً بسبب تكرار محاولات الدخول الفاشلة")
-                : (null, null, StatusCodes.Status401Unauthorized, "اسم المستخدم أو كلمة المرور غير صحيحة");
-        }
-
-        var f = user.FailedLoginCount;
-        var l = user.LockoutEndUtc;
-        passwords.ResetLockout(ref f, ref l);
-        user.FailedLoginCount = f;
-        user.LockoutEndUtc = l;
-        user.LastLoginAtUtc = utcNow;
-        if (upgradedHash != null)
-            user.PasswordHash = upgradedHash;
-
-        await db.SaveChangesAsync(ct);
-        return (user, user.Clinic, StatusCodes.Status200OK, null);
+        _clinicAuth = clinicAuth;
+        _superAdminBootstrap = superAdminBootstrap;
     }
 
     [AllowAnonymous]
@@ -140,12 +49,12 @@ public class ClinicAuthController : ControllerBase
         var deviceInfo = Request.Headers.UserAgent.ToString();
         var identifier = !string.IsNullOrWhiteSpace(req.UsernameOrEmail) ? req.UsernameOrEmail : req.ClinicCode;
 
-        var (user, clinic, statusCode, error) = await AuthenticateClinicUserAsync(
-            _db, _passwords, _audit, _timeProvider, identifier, req.Password, ip, ct);
+        var result = await _clinicAuth.AuthenticateAsync(identifier, req.Password, ip, ct);
+        if (result.User == null || result.Clinic == null)
+            return StatusCode(result.StatusCode, new { message = result.ErrorMessage ?? "بيانات الدخول غير صحيحة" });
 
-        if (user == null || clinic == null)
-            return StatusCode(statusCode, new { message = error ?? "بيانات الدخول غير صحيحة" });
-
+        var user = result.User;
+        var clinic = result.Clinic;
         var issued = await _tokens.CreateClinicSessionAsync(user, clinic, deviceInfo, ip, ct);
         await _audit.LogAsync(
             SecurityActorTypes.ClinicUser,
@@ -187,7 +96,7 @@ public class ClinicAuthController : ControllerBase
         var lower = username.ToLowerInvariant();
         var utcNow = _timeProvider.UtcNow;
 
-        await EnsureSuperAdminBootstrappedIfEmptyAsync(ct);
+        await _superAdminBootstrap.EnsureBootstrappedIfEmptyAsync(ct);
 
         var admin = await _db.SuperAdminAccounts
             .FirstOrDefaultAsync(a => a.Username.ToLower() == lower, ct);
@@ -273,48 +182,5 @@ public class ClinicAuthController : ControllerBase
             MustChangePassword: admin.MustChangePassword,
             MfaEnabled: admin.MfaEnabled
         ));
-    }
-
-    /// <summary>
-    /// Safely bootstraps the very first SuperAdmin account ONLY when SuperAdminAccounts is empty
-    /// and external secrets are provided via User Secrets / Environment Variables.
-    /// </summary>
-    internal async Task EnsureSuperAdminBootstrappedIfEmptyAsync(CancellationToken ct)
-    {
-        if (await _db.SuperAdminAccounts.AnyAsync(ct))
-            return;
-
-        var bootUser = _config["SuperAdminBootstrap:Username"] ?? _config["SuperAdmin:Username"];
-        var bootPass = _config["SuperAdminBootstrap:Password"] ?? _config["SuperAdmin:Password"];
-        if (string.IsNullOrWhiteSpace(bootUser) || string.IsNullOrWhiteSpace(bootPass))
-            return;
-
-        var bootStrength = _passwords.ValidatePasswordStrength(bootPass);
-        if (!bootStrength.IsValid)
-            return;
-
-        var admin = new SuperAdminAccount
-        {
-            Username = bootUser.Trim(),
-            FullName = "مدير النظام الرئيسي",
-            PasswordHash = _passwords.HashPassword(bootPass),
-            IsActive = true,
-            MustChangePassword = true,
-            CreatedAt = _timeProvider.UtcNow
-        };
-
-        _db.SuperAdminAccounts.Add(admin);
-        try
-        {
-            await _db.SaveChangesAsync(ct);
-            await _audit.LogAsync(
-                SecurityActorTypes.System, "Bootstrap", null,
-                "SuperAdminBootstrapped", "SuperAdminAccount", admin.Id.ToString(),
-                "Success", new { username = admin.Username }, ct);
-        }
-        catch (DbUpdateException)
-        {
-            // Ignore race if another instance bootstrapped concurrently
-        }
     }
 }

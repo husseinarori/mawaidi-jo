@@ -1,6 +1,7 @@
 using System.Data;
 using MawaidiClinics.Api.Data;
 using MawaidiClinics.Api.DTOs;
+using MawaidiClinics.Api.Helpers;
 using MawaidiClinics.Api.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -413,7 +414,10 @@ public class BookingTransactionService : IBookingTransactionService
                 StatusCodes.Status200OK);
         }
 
-        await _webhookQueue.EnqueueAsync(new WebhookJob(d.Appt.Id, "appointment.created"), ct);
+        if (_outbox == null)
+        {
+            await _webhookQueue.EnqueueAsync(new WebhookJob(d.Appt.Id, "appointment.created"), ct);
+        }
         if (_audit != null)
         {
             await _audit.LogAsync(
@@ -744,7 +748,7 @@ public class BookingTransactionService : IBookingTransactionService
                     appt.Doctor?.Specialty?.NameAr ?? ""));
         });
 
-        if (txResult.Success && txResult.Data != null)
+        if (txResult.Success && txResult.Data != null && _outbox == null)
         {
             await _webhookQueue.EnqueueAsync(new WebhookJob(txResult.Data.Id, "appointment.rescheduled"), ct);
         }
@@ -884,7 +888,7 @@ public class BookingTransactionService : IBookingTransactionService
             return BookingOperationResult<Appointment>.Ok(appt);
         });
 
-        if (txResult.Success && txResult.Data != null)
+        if (txResult.Success && txResult.Data != null && _outbox == null)
         {
             await _webhookQueue.EnqueueAsync(new WebhookJob(txResult.Data.Id, "appointment.rescheduled"), ct);
         }
@@ -1101,7 +1105,7 @@ public class BookingTransactionService : IBookingTransactionService
             return BookingOperationResult<Appointment>.Ok(appt);
         });
 
-        if (txResult.Success && txResult.Data != null && !string.IsNullOrWhiteSpace(webhookEventType))
+        if (txResult.Success && txResult.Data != null && !string.IsNullOrWhiteSpace(webhookEventType) && _outbox == null)
         {
             await _webhookQueue.EnqueueAsync(new WebhookJob(txResult.Data.Id, webhookEventType), ct);
         }
@@ -1274,28 +1278,6 @@ public class BookingTransactionService : IBookingTransactionService
         string clinicNameAr,
         string? clinicGoogleMapsUrl,
         string doctorNameAr,
-        string specialtyNameAr) => new(
-        Id: a.Id,
-        BookingReference: a.BookingReference,
-        ClinicId: a.ClinicId,
-        ClinicNameAr: clinicNameAr,
-        ClinicGoogleMapsUrl: clinicGoogleMapsUrl,
-        DoctorId: a.DoctorId,
-        DoctorNameAr: doctorNameAr,
-        SpecialtyNameAr: specialtyNameAr,
-        PatientName: a.PatientName,
-        PatientPhone: a.PatientPhone,
-        VisitType: a.VisitType,
-        VisitTypeLabelAr: a.VisitType == VisitType.FollowUp ? "مراجعة" : "كشف جديد",
-        PatientNotes: a.PatientNotes,
-        ClinicDecisionNote: a.ClinicDecisionNote,
-        ProposedDate: a.ProposedDate,
-        ProposedStartTime: a.ProposedStartTime?.ToString(@"hh\:mm"),
-        AppointmentDate: a.AppointmentDate,
-        StartTime: a.StartTime.ToString(@"hh\:mm"),
-        EndTime: a.EndTime.ToString(@"hh\:mm"),
-        Status: a.Status,
-        StatusLabelAr: Controllers.PatientBookingController.MapStatusAr(a.Status),
-        ExternalClinicAppointmentId: a.ExternalClinicAppointmentId
-    );
+        string specialtyNameAr)
+        => DomainMappers.ToAppointmentDto(a, clinicNameAr, clinicGoogleMapsUrl, doctorNameAr, specialtyNameAr);
 }

@@ -19,10 +19,12 @@ public interface IPatientNotificationService
 public class PatientNotificationService : IPatientNotificationService
 {
     private readonly AppDbContext _db;
+    private readonly IJordanTimeProvider? _timeProvider;
 
-    public PatientNotificationService(AppDbContext db)
+    public PatientNotificationService(AppDbContext db, IJordanTimeProvider? timeProvider = null)
     {
         _db = db;
+        _timeProvider = timeProvider;
     }
 
     public void QueueNotification(
@@ -51,7 +53,7 @@ public class PatientNotificationService : IPatientNotificationService
             BodyAr = bodyAr,
             BodyEn = bodyEn,
             IsRead = false,
-            CreatedAt = DateTime.UtcNow
+            CreatedAt = _timeProvider?.UtcNow ?? DateTime.UtcNow
         });
     }
 }

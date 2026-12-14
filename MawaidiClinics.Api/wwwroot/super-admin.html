@@ -705,18 +705,18 @@
     <div class="modal-card">
       <div class="card-header">
         <h3 id="clinicModalTitle">إضافة عيادة جديدة</h3>
-        <button class="btn btn-soft btn-sm" id="closeClinicModalBtn">إغلاق</button>
+        <button type="button" class="btn btn-soft btn-sm" id="closeClinicModalBtn">إغلاق</button>
       </div>
-      <form id="clinicForm">
+      <form id="clinicForm" novalidate>
         <input type="hidden" id="editClinicId" />
         <div class="grid-2">
           <div class="form-group">
             <label>اسم العيادة (عربي)</label>
-            <input type="text" id="clNameAr" required />
+            <input type="text" id="clNameAr" maxlength="200" required />
           </div>
           <div class="form-group">
             <label>اسم العيادة (إنجليزي)</label>
-            <input type="text" id="clNameEn" />
+            <input type="text" id="clNameEn" maxlength="200" />
           </div>
         </div>
         <div class="grid-2">
@@ -734,16 +734,16 @@
         <div class="grid-2">
           <div class="form-group">
             <label>رقم الهاتف</label>
-            <input type="text" id="clPhone" placeholder="079..." required />
+            <input type="text" id="clPhone" placeholder="079..." maxlength="30" required />
           </div>
           <div class="form-group">
             <label>العنوان التفصيلي</label>
-            <input type="text" id="clAddressAr" required />
+            <input type="text" id="clAddressAr" maxlength="300" required />
           </div>
         </div>
         <div class="form-group">
           <label>رابط خرائط جوجل (اختياري)</label>
-          <input type="text" id="clMapsUrl" />
+          <input type="text" id="clMapsUrl" maxlength="500" placeholder="https://maps.google.com/..." />
         </div>
         <div class="grid-2">
           <div class="form-group">
@@ -763,18 +763,20 @@
           <div class="grid-2">
             <div class="form-group">
               <label>رمز الدخول (ClinicCode)</label>
-              <input type="text" id="clCode" placeholder="CLN-1001" />
+              <input type="text" id="clCode" placeholder="CLN-1001" maxlength="50" />
             </div>
             <div class="form-group">
               <label>كلمة المرور الأولية</label>
-              <input type="text" id="clPassword" />
+              <input type="text" id="clPassword" maxlength="128" />
             </div>
           </div>
           <button type="button" class="btn btn-soft btn-sm" id="genCredsBtn">توليد تلقائي لـ ClinicCode وكلمة المرور</button>
         </div>
 
+        <div class="error-msg" id="clinicModalMsg" role="alert" style="margin-top:12px;"></div>
+
         <div style="margin-top:16px">
-          <button type="submit" class="btn btn-primary">حفظ بيانات العيادة</button>
+          <button type="submit" id="saveClinicSubmitBtn" class="btn btn-primary">حفظ بيانات العيادة</button>
         </div>
       </form>
 
@@ -782,6 +784,7 @@
         <strong>بيانات دخول العيادة:</strong>
         <div id="credsText" style="margin:6px 0;font-family:monospace"></div>
         <button type="button" class="btn btn-success btn-sm" id="copyCredsBtn">نسخ بيانات الدخول</button>
+        <span id="copyCredsStatus" style="margin-right:8px;font-size:12px;color:var(--success-fg);font-weight:600;"></span>
       </div>
     </div>
   </div>
@@ -859,15 +862,104 @@
     function showAdminMsg(msg, isErr = false) {
       const banner = document.getElementById("adminBanner");
       if (!banner) return;
+      banner.innerHTML = "";
       if (!msg) {
         banner.style.display = "none";
-        banner.textContent = "";
         return;
       }
       banner.textContent = msg;
       banner.style.background = isErr ? "var(--danger-bg)" : "var(--success-bg)";
       banner.style.color = isErr ? "var(--danger-fg)" : "var(--success-fg)";
       banner.style.display = "block";
+    }
+
+    async function copyTextSafely(text) {
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          await navigator.clipboard.writeText(text);
+          return true;
+        }
+      } catch (_) {}
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+        return !!ok;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function showCreatedClinicBanner(clinicCode, initialPassword) {
+      const banner = document.getElementById("adminBanner");
+      if (!banner) return;
+      banner.innerHTML = "";
+      banner.style.background = "var(--success-bg)";
+      banner.style.color = "var(--success-fg)";
+      banner.style.display = "block";
+
+      const row = document.createElement("div");
+      row.style.display = "flex";
+      row.style.flexWrap = "wrap";
+      row.style.alignItems = "center";
+      row.style.justifyContent = "space-between";
+      row.style.gap = "10px";
+
+      const msgSpan = document.createElement("span");
+      const credsSummary = `ClinicCode: ${clinicCode} | Password: ${initialPassword}`;
+      msgSpan.textContent = `تم إنشاء العيادة ${clinicCode} بنجاح — كلمة المرور الأولية: ${initialPassword}`;
+
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "btn btn-success btn-sm";
+      copyBtn.textContent = "نسخ بيانات الدخول";
+      copyBtn.addEventListener("click", async () => {
+        const copied = await copyTextSafely(credsSummary);
+        copyBtn.textContent = copied ? "تم النسخ ✓" : "تعذر النسخ التلقائي";
+      });
+
+      row.appendChild(msgSpan);
+      row.appendChild(copyBtn);
+      banner.appendChild(row);
+      banner.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+
+    function showClinicModalMsg(msg, isErr = true) {
+      const el = document.getElementById("clinicModalMsg");
+      if (!el) return;
+      if (!msg) {
+        el.style.display = "none";
+        el.textContent = "";
+        return;
+      }
+      el.textContent = msg;
+      el.style.background = isErr ? "var(--danger-bg)" : "var(--success-bg)";
+      el.style.color = isErr ? "var(--danger-fg)" : "var(--success-fg)";
+      el.style.display = "block";
+      el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+
+    function extractApiErrorMessage(data, fallbackMsg) {
+      if (data && typeof data.message === "string" && data.message.trim()) {
+        return data.message.trim();
+      }
+      if (data && data.errors && typeof data.errors === "object") {
+        const firstKey = Object.keys(data.errors)[0];
+        const firstList = firstKey ? data.errors[firstKey] : null;
+        if (Array.isArray(firstList) && firstList.length > 0 && firstList[0]) {
+          return String(firstList[0]);
+        }
+      }
+      if (data && typeof data.title === "string" && data.title.trim()) {
+        return data.title.trim();
+      }
+      return fallbackMsg;
     }
 
     function escapeHtml(val) {
@@ -924,18 +1016,28 @@
         return apiFetch(path, opts, false);
       }
       if (res.status === 401) {
+        const expiredMsg = "انتهت صلاحية الجلسة، يرجى تسجيل الدخول مجدداً";
         logout(true);
-        throw new Error("انتهت صلاحية الجلسة، يرجى تسجيل الدخول مجدداً");
+        const loginErr = document.getElementById("loginError");
+        if (loginErr) {
+          loginErr.style.background = "var(--danger-bg)";
+          loginErr.style.color = "var(--danger-fg)";
+          loginErr.textContent = expiredMsg;
+          loginErr.style.display = "block";
+        }
+        throw new Error(expiredMsg);
       }
       if (res.status === 403) {
         const d = await res.json().catch(() => ({}));
-        throw new Error(d.message || "ليس لديك صلاحية للوصول إلى هذا الإجراء");
+        throw new Error(extractApiErrorMessage(d, "ليس لديك صلاحية للوصول إلى هذا الإجراء"));
       }
       if (res.status === 429) {
         throw new Error("تم تجاوز الحد المسموح من الطلبات، يرجى الانتظار قليلاً");
       }
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.message || "حدث خطأ في الطلب");
+      if (!res.ok) {
+        throw new Error(extractApiErrorMessage(data, `حدث خطأ في الطلب (${res.status})`));
+      }
       return data;
     }
 async function logout(sessionExpired = false) {
@@ -954,6 +1056,7 @@ async function logout(sessionExpired = false) {
           body: JSON.stringify({ refreshToken: activeRef || null })
         }).catch(() => {});
       }
+      closeClinicModal();
       document.getElementById("adminPwdModal").style.display = "none";
       document.getElementById("appShell").style.display = "none";
       document.getElementById("loginView").style.display = "flex";
@@ -1078,15 +1181,30 @@ async function logout(sessionExpired = false) {
       populateAreasByGovernorate(e.target.value);
     });
 
+    async function ensureLocationsLoaded(forceRefresh = false) {
+      if (!forceRefresh && Array.isArray(locationsCache) && locationsCache.length > 0) {
+        return true;
+      }
+      try {
+        const res = await fetch(`${API_BASE}/locations`);
+        if (!res.ok) {
+          locationsCache = [];
+          return false;
+        }
+        const data = await res.json();
+        locationsCache = Array.isArray(data) ? data : [];
+        return locationsCache.length > 0;
+      } catch {
+        locationsCache = [];
+        return false;
+      }
+    }
+
     async function showApp() {
       document.getElementById("loginView").style.display = "none";
       document.getElementById("appShell").style.display = "block";
       showAdminMsg("");
-      try {
-        locationsCache = await fetch(`${API_BASE}/locations`).then(r => r.ok ? r.json() : []);
-      } catch {
-        locationsCache = [];
-      }
+      await ensureLocationsLoaded(true);
       populateGovernorates(true);
       await loadOverview();
     }
@@ -1168,16 +1286,21 @@ async function logout(sessionExpired = false) {
       }
     });
 
+    function getRandomInt(maxExclusive) {
+      if (window.crypto && typeof window.crypto.getRandomValues === "function") {
+        const arr = new Uint32Array(1);
+        window.crypto.getRandomValues(arr);
+        return arr[0] % maxExclusive;
+      }
+      return Math.floor(Math.random() * maxExclusive);
+    }
+
     function generateCredentials() {
-      const randBytes = new Uint32Array(2);
-      crypto.getRandomValues(randBytes);
-      const code = `CLN-${1000 + (randBytes[0] % 8999)}`;
+      const code = `CLN-${1000 + getRandomInt(8999)}`;
       const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$";
-      const pwBytes = new Uint8Array(12);
-      crypto.getRandomValues(pwBytes);
       let suffix = "";
-      for (let i = 0; i < pwBytes.length; i++) {
-        suffix += chars[pwBytes[i] % chars.length];
+      for (let i = 0; i < 12; i++) {
+        suffix += chars[getRandomInt(chars.length)];
       }
       const pass = `Mwd!${suffix}9a`;
       document.getElementById("clCode").value = code;
@@ -1187,29 +1310,42 @@ async function logout(sessionExpired = false) {
     document.getElementById("genCredsBtn").addEventListener("click", generateCredentials);
 
     function closeClinicModal() {
+      showClinicModalMsg("");
+      const btn = document.getElementById("saveClinicSubmitBtn");
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "حفظ بيانات العيادة";
+      }
       document.getElementById("clinicForm").style.display = "block";
       document.getElementById("clinicModal").style.display = "none";
     }
 
-    document.getElementById("openCreateClinicBtn").addEventListener("click", () => {
+    document.getElementById("openCreateClinicBtn").addEventListener("click", async () => {
       document.getElementById("clinicForm").style.display = "block";
       document.getElementById("clinicModalTitle").textContent = "إضافة عيادة جديدة";
       document.getElementById("clinicForm").reset();
       document.getElementById("editClinicId").value = "";
-      populateGovernorates(true);
+      showClinicModalMsg("");
       document.getElementById("createCredsSection").style.display = "block";
       document.getElementById("generatedCredsBox").style.display = "none";
+      const copyStatus = document.getElementById("copyCredsStatus");
+      if (copyStatus) copyStatus.textContent = "";
       generateCredentials();
       document.getElementById("clinicModal").style.display = "flex";
+      const hasLocations = await ensureLocationsLoaded(false);
+      populateGovernorates(true);
+      if (!hasLocations) {
+        showClinicModalMsg("تعذر تحميل قائمة المحافظات والمناطق من الخادم، يرجى المحاولة مجدداً.", true);
+      }
     });
 
-    function openEditClinic(c) {
+    async function openEditClinic(c) {
       document.getElementById("clinicForm").style.display = "block";
       document.getElementById("clinicModalTitle").textContent = `تعديل العيادة: ${c.nameAr}`;
       document.getElementById("editClinicId").value = c.id;
+      showClinicModalMsg("");
       document.getElementById("clNameAr").value = c.nameAr;
       document.getElementById("clNameEn").value = c.nameEn || "";
-      populateGovernorates(false, c.governorateAr, c.cityAreaId);
       document.getElementById("clPhone").value = c.phone;
       document.getElementById("clAddressAr").value = c.addressAr;
       document.getElementById("clMapsUrl").value = c.googleMapsUrl || "";
@@ -1218,39 +1354,106 @@ async function logout(sessionExpired = false) {
       document.getElementById("createCredsSection").style.display = "none";
       document.getElementById("generatedCredsBox").style.display = "none";
       document.getElementById("clinicModal").style.display = "flex";
+      const hasLocations = await ensureLocationsLoaded(false);
+      populateGovernorates(false, c.governorateAr, c.cityAreaId);
+      if (!hasLocations) {
+        showClinicModalMsg("تعذر تحميل قائمة المحافظات والمناطق من الخادم.", true);
+      }
     }
 
     document.getElementById("closeClinicModalBtn").addEventListener("click", closeClinicModal);
 
     document.getElementById("clinicForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const areaVal = document.getElementById("clCityAreaId").value;
-      if (!areaVal) {
-        showAdminMsg("يرجى اختيار المحافظة ثم المنطقة أولاً", true);
+      showClinicModalMsg("");
+
+      const submitBtn = document.getElementById("saveClinicSubmitBtn");
+      if (submitBtn && submitBtn.disabled) return;
+
+      const nameArEl = document.getElementById("clNameAr");
+      const nameEnEl = document.getElementById("clNameEn");
+      const govEl = document.getElementById("clGovernorate");
+      const areaEl = document.getElementById("clCityAreaId");
+      const phoneEl = document.getElementById("clPhone");
+      const addressEl = document.getElementById("clAddressAr");
+      const mapsEl = document.getElementById("clMapsUrl");
+      const maxHourEl = document.getElementById("clMaxHour");
+      const autoApproveEl = document.getElementById("clAutoApprove");
+
+      const nameAr = nameArEl.value.trim();
+      const nameEn = nameEnEl.value.trim();
+      const govVal = govEl.value;
+      const areaVal = areaEl.value;
+      const phone = phoneEl.value.trim();
+      const addressAr = addressEl.value.trim();
+      const mapsUrl = mapsEl.value.trim() || null;
+      const rawMaxHour = Number(maxHourEl.value);
+      const id = document.getElementById("editClinicId").value;
+
+      if (!nameAr) {
+        showClinicModalMsg("يرجى إدخال اسم العيادة باللغة العربية", true);
+        nameArEl.focus();
+        return;
+      }
+      if (!govVal) {
+        showClinicModalMsg("يرجى اختيار المحافظة أولاً", true);
+        govEl.focus();
+        return;
+      }
+      if (!areaVal || !Number.isFinite(Number(areaVal)) || Number(areaVal) <= 0) {
+        showClinicModalMsg("يرجى اختيار المنطقة أولاً", true);
+        areaEl.focus();
+        return;
+      }
+      if (!phone || phone.length < 7) {
+        showClinicModalMsg("يرجى إدخال رقم هاتف صحيح للعيادة", true);
+        phoneEl.focus();
+        return;
+      }
+      if (!addressAr) {
+        showClinicModalMsg("يرجى إدخال العنوان التفصيلي للعيادة", true);
+        addressEl.focus();
+        return;
+      }
+      if (!Number.isFinite(rawMaxHour) || rawMaxHour < 1 || rawMaxHour > 12) {
+        showClinicModalMsg("الحد الأقصى في الساعة يجب أن يكون رقماً بين 1 و 12", true);
+        maxHourEl.focus();
         return;
       }
 
-      const id = document.getElementById("editClinicId").value;
       const payload = {
-        nameAr: document.getElementById("clNameAr").value.trim(),
-        nameEn: document.getElementById("clNameEn").value.trim(),
+        nameAr,
+        nameEn,
         bioAr: "",
         cityAreaId: Number(areaVal),
-        addressAr: document.getElementById("clAddressAr").value.trim(),
-        googleMapsUrl: document.getElementById("clMapsUrl").value.trim() || null,
-        phone: document.getElementById("clPhone").value.trim(),
-        maxPatientsPerHour: Number(document.getElementById("clMaxHour").value),
-        autoApproveBookings: document.getElementById("clAutoApprove").value === "true",
+        addressAr,
+        googleMapsUrl: mapsUrl,
+        phone,
+        maxPatientsPerHour: Math.trunc(rawMaxHour),
+        autoApproveBookings: autoApproveEl.value === "true",
         isActive: id ? (clinicsById.get(Number(id))?.isActive ?? true) : true
       };
 
+      if (!id) {
+        payload.clinicCode = document.getElementById("clCode").value.trim();
+        payload.initialPassword = document.getElementById("clPassword").value;
+        if (payload.initialPassword && (payload.initialPassword.length < 8 || !/[A-Za-z\u0600-\u06FF]/.test(payload.initialPassword) || !/\d/.test(payload.initialPassword))) {
+          showClinicModalMsg("كلمة المرور الأولية يجب أن تكون 8 أحرف على الأقل وتحتوي على حرف ورقم", true);
+          document.getElementById("clPassword").focus();
+          return;
+        }
+      }
+
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = "جاري حفظ بيانات العيادة...";
+      }
+
       try {
         if (!id) {
-          payload.clinicCode = document.getElementById("clCode").value.trim();
-          payload.initialPassword = document.getElementById("clPassword").value;
           const created = await apiFetch("/admin/clinics", { method: "POST", body: JSON.stringify(payload) });
-          showCredsBox(created.clinicCode, created.initialPassword);
-          showAdminMsg(`تم إنشاء العيادة ${created.clinicCode} بنجاح`);
+          closeClinicModal();
+          showCreatedClinicBanner(created.clinicCode, created.initialPassword);
           await loadClinics();
         } else {
           await apiFetch(`/admin/clinics/${id}`, { method: "PUT", body: JSON.stringify(payload) });
@@ -1259,20 +1462,30 @@ async function logout(sessionExpired = false) {
           await loadClinics();
         }
       } catch (err) {
-        showAdminMsg(err.message || "تعذر حفظ بيانات العيادة", true);
+        showClinicModalMsg(err.message || "تعذر حفظ بيانات العيادة", true);
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = "حفظ بيانات العيادة";
+        }
       }
     });
 
     function showCredsBox(code, password) {
       const box = document.getElementById("generatedCredsBox");
       document.getElementById("credsText").textContent = `ClinicCode: ${code} | Password: ${password}`;
+      const copyStatus = document.getElementById("copyCredsStatus");
+      if (copyStatus) copyStatus.textContent = "";
       box.style.display = "block";
     }
 
-    document.getElementById("copyCredsBtn").addEventListener("click", () => {
+    document.getElementById("copyCredsBtn").addEventListener("click", async () => {
       const txt = document.getElementById("credsText").textContent;
-      navigator.clipboard.writeText(txt);
-      alert("تم نسخ بيانات الدخول");
+      const copied = await copyTextSafely(txt);
+      const copyStatus = document.getElementById("copyCredsStatus");
+      if (copyStatus) {
+        copyStatus.textContent = copied ? "تم نسخ بيانات الدخول ✓" : "تعذر النسخ التلقائي";
+      }
     });
 async function toggleClinic(id) {
       try {

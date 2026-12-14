@@ -1,65 +1,31 @@
-﻿using System.ComponentModel.DataAnnotations;
 using MawaidiClinics.Api.Data;
+using MawaidiClinics.Api.DTOs;
+using MawaidiClinics.Api.Helpers;
 using MawaidiClinics.Api.Models;
-using MawaidiClinics.Api.Security;
 using MawaidiClinics.Api.Services;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
-namespace MawaidiClinics.Api.Controllers;
+namespace MawaidiClinics.Api.Controllers.Admin;
 
-[ApiController]
-[Route("api/v1/admin")]
-[Authorize(Policy = MawaidiPolicies.SuperAdminOnly)]
-[EnableRateLimiting(MawaidiRateLimitPolicies.AdminApi)]
-public class AdminClinicsController : ControllerBase
+public class AdminDoctorsController : AdminControllerBase
 {
     private readonly AppDbContext _db;
     private readonly IAuditLogService _audit;
 
-    public AdminClinicsController(AppDbContext db, IAuditLogService audit)
+    public AdminDoctorsController(AppDbContext db, IAuditLogService audit)
     {
         _db = db;
         _audit = audit;
     }
 
-    public record CreateDoctorRequest(
-        int ClinicId,
-        int SpecialtyId,
-        [Required] string FullNameAr,
-        string TitleAr,
-        decimal ConsultationFeeJod,
-        int SlotDurationMinutes,
-        string? ExternalClinicDoctorId
-    );
-
-    public record SetDoctorScheduleRequest(
-        DayOfWeek DayOfWeek,
-        TimeSpan StartTime,
-        TimeSpan EndTime,
-        TimeSpan? BreakStart,
-        TimeSpan? BreakEnd,
-        bool IsWorkingDay
-    );
-
-    public record AddDoctorTimeOffRequest(
-        [Required] DateOnly Date,
-        TimeSpan? StartTime,
-        TimeSpan? EndTime,
-        string? ReasonAr
-    );
-
     [HttpPost("doctors")]
-    public async Task<IActionResult> CreateDoctor([FromBody] CreateDoctorRequest req, CancellationToken ct)
+    public async Task<IActionResult> CreateDoctor([FromBody] AdminCreateDoctorRequest req, CancellationToken ct)
     {
-        var clinicExists = await _db.Clinics.AnyAsync(c => c.Id == req.ClinicId, ct);
-        if (!clinicExists)
+        if (!await _db.Clinics.AnyAsync(c => c.Id == req.ClinicId, ct))
             return NotFound(new { message = "العيادة غير موجودة" });
 
-        var specialtyExists = await _db.Specialties.AnyAsync(s => s.Id == req.SpecialtyId, ct);
-        if (!specialtyExists)
+        if (!await _db.Specialties.AnyAsync(s => s.Id == req.SpecialtyId, ct))
             return BadRequest(new { message = "التخصص غير موجود" });
 
         var doctor = new Doctor
@@ -76,18 +42,7 @@ public class AdminClinicsController : ControllerBase
         _db.Doctors.Add(doctor);
         await _db.SaveChangesAsync(ct);
 
-        foreach (DayOfWeek day in Enum.GetValues<DayOfWeek>())
-        {
-            var isWork = day != DayOfWeek.Friday && day != DayOfWeek.Saturday;
-            _db.DoctorSchedules.Add(new DoctorSchedule
-            {
-                DoctorId = doctor.Id,
-                DayOfWeek = day,
-                StartTime = new TimeSpan(9, 0, 0),
-                EndTime = new TimeSpan(17, 0, 0),
-                IsWorkingDay = isWork
-            });
-        }
+        ScheduleValidationHelper.AddDefaultWeeklySchedules(_db, doctor.Id);
         await _db.SaveChangesAsync(ct);
 
         await _audit.LogHttpActorAsync("AdminDoctorCreated", "Doctor", doctor.Id.ToString(), "Success", doctor.ClinicId, new { doctor.FullNameAr }, ct);
@@ -110,6 +65,7 @@ public class AdminClinicsController : ControllerBase
     {
         var doctor = await _db.Doctors
             .AsNoTracking()
+            .AsSplitQuery()
             .Include(d => d.Schedules)
             .Include(d => d.TimeOffs)
             .FirstOrDefaultAsync(d => d.Id == doctorId, ct);
@@ -148,7 +104,7 @@ public class AdminClinicsController : ControllerBase
     }
 
     [HttpPut("doctors/{doctorId:int}/schedule")]
-    public async Task<IActionResult> UpsertSchedule(int doctorId, [FromBody] SetDoctorScheduleRequest req, CancellationToken ct)
+    public async Task<IActionResult> UpsertSchedule(int doctorId, [FromBody] AdminSetDoctorScheduleRequest req, CancellationToken ct)
     {
         var doctor = await _db.Doctors.FirstOrDefaultAsync(d => d.Id == doctorId, ct);
         if (doctor == null)
@@ -157,11 +113,10 @@ public class AdminClinicsController : ControllerBase
         if (!Enum.IsDefined(typeof(DayOfWeek), req.DayOfWeek))
             return BadRequest(new { message = "اليوم المختار غير صالح" });
 
-        if (req.IsWorkingDay && req.StartTime >= req.EndTime)
-            return BadRequest(new { message = "ساعة البداية يجب أن تكون قبل ساعة النهاية" });
-
-        if (req.BreakStart.HasValue && req.BreakEnd.HasValue && req.BreakStart.Value >= req.BreakEnd.Value)
-            return BadRequest(new { message = "بداية الاستراحة يجب أن تكون قبل نهايتها" });
+        var winErr = ScheduleValidationHelper.ValidateScheduleWindow(
+            req.IsWorkingDay, req.StartTime, req.EndTime, req.BreakStart, req.BreakEnd);
+        if (winErr != null)
+            return BadRequest(new { message = winErr });
 
         var existing = await _db.DoctorSchedules
             .FirstOrDefaultAsync(s => s.DoctorId == doctorId && s.DayOfWeek == req.DayOfWeek, ct);
@@ -197,13 +152,15 @@ public class AdminClinicsController : ControllerBase
     }
 
     [HttpPost("doctors/{doctorId:int}/time-off")]
-    public async Task<IActionResult> AddTimeOff(int doctorId, [FromBody] AddDoctorTimeOffRequest req, CancellationToken ct)
+    public async Task<IActionResult> AddTimeOff(int doctorId, [FromBody] AdminAddDoctorTimeOffRequest req, CancellationToken ct)
     {
         var doctor = await _db.Doctors.FirstOrDefaultAsync(d => d.Id == doctorId && d.IsActive, ct);
-        if (doctor == null) return NotFound(new { message = "الطبيب غير موجود" });
+        if (doctor == null)
+            return NotFound(new { message = "الطبيب غير موجود" });
 
-        if (req.StartTime.HasValue && req.EndTime.HasValue && req.StartTime.Value >= req.EndTime.Value)
-            return BadRequest(new { message = "وقت بداية الإجازة يجب أن يكون قبل نهايتها" });
+        var leaveErr = ScheduleValidationHelper.ValidateLeaveWindow(req.StartTime, req.EndTime);
+        if (leaveErr != null)
+            return BadRequest(new { message = leaveErr });
 
         var timeOff = new DoctorTimeOff
         {
