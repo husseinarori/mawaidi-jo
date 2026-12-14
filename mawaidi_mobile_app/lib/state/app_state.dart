@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import '../core/utils/reminder_utils.dart';
 import '../data/models/patient_models.dart';
 import '../data/repositories/mawaidi_repository.dart';
 import '../data/services/api_client.dart';
@@ -12,6 +13,7 @@ class AppState extends ChangeNotifier {
   late final ApiClient apiClient;
   late final MawaidiRepository repo;
   late final LocalNotificationService localNotifications;
+  final DateTime Function() _clock;
   Future<bool>? _refreshFuture;
 
   AppState({
@@ -19,8 +21,10 @@ class AppState extends ChangeNotifier {
     http.Client? httpClient,
     LocalNotificationService? notificationService,
     Duration? liveSyncInterval,
+    DateTime Function()? clock,
   }) : session = sessionService ?? SessionService(),
-       syncInterval = liveSyncInterval ?? const Duration(seconds: 12) {
+       syncInterval = liveSyncInterval ?? const Duration(seconds: 12),
+       _clock = clock ?? DateTime.now {
     localNotifications = notificationService ?? LocalNotificationService();
     apiClient = ApiClient(
       tokenProvider: () => _token ?? '',
@@ -54,6 +58,10 @@ class AppState extends ChangeNotifier {
   String _savedPhone = '';
   String _savedEmail = '';
   bool _notificationsEnabled = true;
+  bool _defaultReminderEnabled = true;
+  int _defaultReminderMinutesBefore = ReminderUtils.defaultMinutesBefore;
+  Map<int, int> _appointmentReminderOverrides = {};
+  final Set<int> _scheduledReminderAppointmentIds = {};
 
   int _tabIndex = 0;
 
@@ -81,6 +89,10 @@ class AppState extends ChangeNotifier {
   String get savedPhone => _profile?.phone ?? _savedPhone;
   String get savedEmail => _profile?.email ?? _savedEmail;
   bool get notificationsEnabled => _profile?.notificationsEnabled ?? _notificationsEnabled;
+  bool get defaultReminderEnabled => _defaultReminderEnabled;
+  int get defaultReminderMinutesBefore => _defaultReminderMinutesBefore;
+  Map<int, int> get appointmentReminderOverrides =>
+      Map.unmodifiable(_appointmentReminderOverrides);
   int get tabIndex => _tabIndex;
 
   List<CityArea> get locations => _locations;
@@ -125,6 +137,9 @@ class AppState extends ChangeNotifier {
     _lang = await session.getLanguage();
     _onboardingSeen = await session.hasSeenOnboarding();
     _notificationsEnabled = await session.getNotificationsEnabled();
+    _defaultReminderEnabled = await session.getDefaultReminderEnabled();
+    _defaultReminderMinutesBefore = await session.getDefaultReminderMinutesBefore();
+    _appointmentReminderOverrides = await session.getAppointmentReminderOverrides();
     final contact = await session.getSavedContact();
     _savedName = contact.name;
     _savedPhone = contact.phone;
@@ -181,6 +196,11 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _handleSessionExpired() async {
+    for (final id in _scheduledReminderAppointmentIds.toList()) {
+      await localNotifications.cancelAppointmentReminder(id);
+    }
+    _scheduledReminderAppointmentIds.clear();
+    _appointmentReminderOverrides = {};
     _token = null;
     _refreshToken = null;
     _profile = null;
@@ -503,6 +523,7 @@ class AppState extends ChangeNotifier {
       }
       _hasBaselineAppointments = true;
       _myAppointments = fetched;
+      await syncAllAppointmentReminders(fetched);
       if (!_appointmentsStreamController.isClosed) {
         _appointmentsStreamController.add(fetched);
       }
@@ -510,6 +531,106 @@ class AppState extends ChangeNotifier {
         notifyListeners();
       }
     } catch (_) {}
+  }
+
+  int effectiveReminderMinutesForAppointment(int appointmentId) {
+    if (_appointmentReminderOverrides.containsKey(appointmentId)) {
+      return _appointmentReminderOverrides[appointmentId]!;
+    }
+    return _defaultReminderEnabled ? _defaultReminderMinutesBefore : 0;
+  }
+
+  bool hasCustomReminderForAppointment(int appointmentId) =>
+      _appointmentReminderOverrides.containsKey(appointmentId);
+
+  Future<void> updateDefaultReminderSettings({
+    required bool enabled,
+    required int minutesBefore,
+  }) async {
+    _defaultReminderEnabled = enabled;
+    final clamped = minutesBefore.clamp(
+      ReminderUtils.minCustomMinutes,
+      ReminderUtils.maxCustomMinutes,
+    );
+    _defaultReminderMinutesBefore = clamped;
+    await session.setDefaultReminderEnabled(enabled);
+    await session.setDefaultReminderMinutesBefore(clamped);
+    if (enabled) {
+      await localNotifications.requestExactAlarmPermissionIfNeeded();
+    }
+    await syncAllAppointmentReminders();
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> setAppointmentReminderOverride(
+    AppointmentItem appt,
+    int? minutesBefore,
+  ) async {
+    final next = Map<int, int>.from(_appointmentReminderOverrides);
+    if (minutesBefore == null) {
+      next.remove(appt.id);
+    } else if (minutesBefore <= 0) {
+      next[appt.id] = 0;
+    } else {
+      next[appt.id] = minutesBefore.clamp(
+        ReminderUtils.minCustomMinutes,
+        ReminderUtils.maxCustomMinutes,
+      );
+      await localNotifications.requestExactAlarmPermissionIfNeeded();
+    }
+    _appointmentReminderOverrides = next;
+    await session.setAppointmentReminderOverrides(next);
+    await syncAppointmentReminder(appt);
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> cancelAppointmentReminder(int appointmentId) async {
+    _scheduledReminderAppointmentIds.remove(appointmentId);
+    await localNotifications.cancelAppointmentReminder(appointmentId);
+  }
+
+  Future<void> syncAppointmentReminder(AppointmentItem appt) async {
+    if (!ReminderUtils.shouldScheduleForStatus(appt.status)) {
+      await cancelAppointmentReminder(appt.id);
+      return;
+    }
+
+    final minutesBefore = effectiveReminderMinutesForAppointment(appt.id);
+    final triggerAt = ReminderUtils.computeReminderTriggerTime(
+      appointmentDate: appt.appointmentDate,
+      startTime: appt.startTime,
+      reminderMinutesBefore: minutesBefore,
+      now: _clock(),
+    );
+
+    if (triggerAt == null) {
+      await cancelAppointmentReminder(appt.id);
+      return;
+    }
+
+    final copy = ReminderUtils.buildReminderCopy(appt, _lang);
+    await localNotifications.scheduleAppointmentReminder(
+      appointmentId: appt.id,
+      triggerAt: triggerAt,
+      title: copy.title,
+      body: copy.body,
+      bookingReference: appt.bookingReference,
+    );
+    _scheduledReminderAppointmentIds.add(appt.id);
+  }
+
+  Future<void> syncAllAppointmentReminders([List<AppointmentItem>? list]) async {
+    final items = list ?? _myAppointments;
+    final activeIds = <int>{};
+    for (final appt in items) {
+      activeIds.add(appt.id);
+      await syncAppointmentReminder(appt);
+    }
+    for (final prevId in _scheduledReminderAppointmentIds.toList()) {
+      if (!activeIds.contains(prevId)) {
+        await cancelAppointmentReminder(prevId);
+      }
+    }
   }
 
   Future<void> refreshFavorites() async {

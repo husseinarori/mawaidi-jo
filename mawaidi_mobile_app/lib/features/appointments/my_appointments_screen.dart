@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/reminder_utils.dart';
 import '../../core/widgets/mwd_widgets.dart';
+import '../../core/widgets/reminder_picker_sheet.dart';
 import '../../data/models/patient_models.dart';
 import '../../data/services/api_client.dart';
 import '../../state/app_state.dart';
@@ -237,6 +239,12 @@ class _MyAppointmentsScreenState extends State<MyAppointmentsScreen>
                             final b = rows[i];
                             final hasProposed = b.status == 8 ||
                                 (b.proposedDate != null && b.proposedDate!.isNotEmpty);
+                            final isUpcomingTab = tabIdx == 0 &&
+                                ReminderUtils.shouldScheduleForStatus(b.status);
+                            final effectiveMins =
+                                widget.appState.effectiveReminderMinutesForAppointment(b.id);
+                            final isCustom =
+                                widget.appState.hasCustomReminderForAppointment(b.id);
                             return MwdAppointmentCard(
                               appointment: b,
                               lang: lang,
@@ -249,6 +257,96 @@ class _MyAppointmentsScreenState extends State<MyAppointmentsScreen>
                                   ),
                                 ),
                               ),
+                              reminderBadge: isUpcomingTab
+                                  ? InkWell(
+                                      key: ValueKey('appt_reminder_badge_${b.id}'),
+                                      borderRadius: BorderRadius.circular(MwdRadius.sm),
+                                      onTap: () async {
+                                        final res = await showReminderPickerSheet(
+                                          context: context,
+                                          lang: lang,
+                                          initialEnabled: effectiveMins > 0,
+                                          initialMinutes: effectiveMins > 0
+                                              ? effectiveMins
+                                              : widget.appState.defaultReminderMinutesBefore,
+                                          allowResetToDefault: true,
+                                          titleOverride: AppStrings.tr(
+                                            lang,
+                                            'تذكير الموعد',
+                                            'Appointment Reminder',
+                                          ),
+                                        );
+                                        if (res == null) return;
+                                        await widget.appState.setAppointmentReminderOverride(
+                                          b,
+                                          res.useDefault
+                                              ? null
+                                              : (res.enabled ? res.minutesBefore : 0),
+                                        );
+                                        if (mounted) setState(() {});
+                                      },
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 7,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: effectiveMins > 0
+                                              ? MwdColors.primarySoft
+                                              : MwdColors.surfaceSubtle,
+                                          borderRadius: BorderRadius.circular(MwdRadius.sm),
+                                          border: Border.all(
+                                            color: effectiveMins > 0
+                                                ? MwdColors.okBorder
+                                                : MwdColors.border,
+                                          ),
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            Icon(
+                                              effectiveMins > 0
+                                                  ? Icons.notifications_active_outlined
+                                                  : Icons.notifications_off_outlined,
+                                              size: 16,
+                                              color: effectiveMins > 0
+                                                  ? MwdColors.primary
+                                                  : MwdColors.textMuted,
+                                            ),
+                                            const SizedBox(width: 6),
+                                            Expanded(
+                                              child: Text(
+                                                effectiveMins > 0
+                                                    ? AppStrings.tr(
+                                                        lang,
+                                                        'تذكير: قبل ${ReminderUtils.formatDurationLabel(effectiveMins, lang)}${isCustom ? ' (مخصص)' : ''}',
+                                                        'Reminder: ${ReminderUtils.formatDurationLabel(effectiveMins, lang)} before${isCustom ? ' (Custom)' : ''}',
+                                                      )
+                                                    : AppStrings.tr(
+                                                        lang,
+                                                        'التذكير معطّل — اضغط للتفعيل',
+                                                        'Reminder off — tap to enable',
+                                                      ),
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: effectiveMins > 0
+                                                      ? MwdColors.primary
+                                                      : MwdColors.textSecondary,
+                                                ),
+                                              ),
+                                            ),
+                                            Icon(
+                                              Icons.tune_rounded,
+                                              size: 15,
+                                              color: effectiveMins > 0
+                                                  ? MwdColors.primary
+                                                  : MwdColors.textMuted,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    )
+                                  : null,
                               footer: hasProposed
                                   ? Container(
                                       width: double.infinity,

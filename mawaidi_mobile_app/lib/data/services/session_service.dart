@@ -1,6 +1,8 @@
+import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../core/utils/reminder_utils.dart';
 
 abstract class SecureTokenStore {
   Future<String?> read(String key);
@@ -78,6 +80,9 @@ class SessionService {
   static const _kOnboarding = 'mwd_onboarding_seen';
   static const _kLang = 'mwd_patient_lang';
   static const _kNotifEnabled = 'mwd_notif_enabled';
+  static const _kDefaultReminderEnabled = 'mwd_default_reminder_enabled';
+  static const _kDefaultReminderMinutes = 'mwd_default_reminder_minutes';
+  static const _kAppointmentReminderOverrides = 'mwd_appt_reminder_overrides';
   static const _kFavIds = 'mwd_local_fav_clinic_ids';
   static const _kFavDocIds = 'mwd_local_fav_doctor_ids';
 
@@ -161,6 +166,62 @@ class SessionService {
     await prefs.setBool(_kNotifEnabled, value);
   }
 
+  Future<bool> getDefaultReminderEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_kDefaultReminderEnabled) ?? true;
+  }
+
+  Future<void> setDefaultReminderEnabled(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kDefaultReminderEnabled, value);
+  }
+
+  Future<int> getDefaultReminderMinutesBefore() async {
+    final prefs = await SharedPreferences.getInstance();
+    final mins = prefs.getInt(_kDefaultReminderMinutes) ?? ReminderUtils.defaultMinutesBefore;
+    if (mins < ReminderUtils.minCustomMinutes) return ReminderUtils.defaultMinutesBefore;
+    if (mins > ReminderUtils.maxCustomMinutes) return ReminderUtils.maxCustomMinutes;
+    return mins;
+  }
+
+  Future<void> setDefaultReminderMinutesBefore(int minutes) async {
+    final prefs = await SharedPreferences.getInstance();
+    final clamped = minutes.clamp(
+      ReminderUtils.minCustomMinutes,
+      ReminderUtils.maxCustomMinutes,
+    );
+    await prefs.setInt(_kDefaultReminderMinutes, clamped);
+  }
+
+  Future<Map<int, int>> getAppointmentReminderOverrides() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_kAppointmentReminderOverrides);
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return {};
+      final map = <int, int>{};
+      for (final entry in decoded.entries) {
+        final id = int.tryParse(entry.key.toString());
+        final mins = entry.value is int ? entry.value as int : int.tryParse(entry.value.toString());
+        if (id != null && mins != null && mins >= 0) {
+          map[id] = mins;
+        }
+      }
+      return map;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> setAppointmentReminderOverrides(Map<int, int> overrides) async {
+    final prefs = await SharedPreferences.getInstance();
+    final encoded = jsonEncode(
+      overrides.map((k, v) => MapEntry(k.toString(), v)),
+    );
+    await prefs.setString(_kAppointmentReminderOverrides, encoded);
+  }
+
   Future<({String name, String phone, String email})> getSavedContact() async {
     var name = (await _tokenStore.read(_kName)) ?? '';
     var phone = (await _tokenStore.read(_kPhone)) ?? '';
@@ -235,6 +296,7 @@ class SessionService {
       await prefs.remove(_kEmail);
       await prefs.remove(_kFavIds);
       await prefs.remove(_kFavDocIds);
+      await prefs.remove(_kAppointmentReminderOverrides);
     }
   }
 }

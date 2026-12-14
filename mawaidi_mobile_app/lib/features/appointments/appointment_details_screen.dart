@@ -104,6 +104,9 @@ class _AppointmentDetailsScreenState extends State<AppointmentDetailsScreen> {
     if (ok != true) return;
     try {
       await widget.appState.repo.cancelAppointment(widget.bookingReference);
+      if (_details != null) {
+        await widget.appState.cancelAppointmentReminder(_details!.id);
+      }
       await widget.appState.refreshAppointments();
       await _load();
     } on ApiException catch (e) {

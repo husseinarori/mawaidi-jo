@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/l10n/legal_texts.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/reminder_utils.dart';
 import '../../core/widgets/mwd_widgets.dart';
+import '../../core/widgets/reminder_picker_sheet.dart';
 import '../../data/models/patient_models.dart';
 import '../../data/services/api_client.dart';
 import '../../state/app_state.dart';
@@ -512,17 +514,20 @@ class ProfileScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final lang = appState.lang;
-    final isRtl = Directionality.of(context) == TextDirection.rtl;
-    final trailingArrow = Icon(
-      isRtl ? Icons.chevron_left_rounded : Icons.chevron_right_rounded,
-      color: MwdColors.textMuted,
-    );
-    final displayName = appState.savedName.isNotEmpty
-        ? appState.savedName
-        : AppStrings.tr(lang, 'زائر مواعيدي', 'Mawaidi Guest');
+    return ListenableBuilder(
+      listenable: appState,
+      builder: (context, _) {
+        final lang = appState.lang;
+        final isRtl = Directionality.of(context) == TextDirection.rtl;
+        final trailingArrow = Icon(
+          isRtl ? Icons.chevron_left_rounded : Icons.chevron_right_rounded,
+          color: MwdColors.textMuted,
+        );
+        final displayName = appState.savedName.isNotEmpty
+            ? appState.savedName
+            : AppStrings.tr(lang, 'زائر مواعيدي', 'Mawaidi Guest');
 
-    return Scaffold(
+        return Scaffold(
       appBar: AppBar(
         title: Text(AppStrings.tr(lang, 'حسابي', 'My Account')),
         actions: [
@@ -725,6 +730,35 @@ class ProfileScreen extends StatelessWidget {
               ),
               const Divider(height: 1),
               ListTile(
+                key: const ValueKey('profile_appointment_reminders_tile'),
+                leading: const Icon(Icons.alarm_rounded, color: MwdColors.primary),
+                title: Text(AppStrings.tr(lang, 'تذكير المواعيد', 'Appointment Reminders'), style: const TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: Text(
+                  appState.defaultReminderEnabled
+                      ? AppStrings.tr(
+                          lang,
+                          'التذكير قبل الموعد بـ ${ReminderUtils.formatDurationLabel(appState.defaultReminderMinutesBefore, lang)}',
+                          'Remind ${ReminderUtils.formatDurationLabel(appState.defaultReminderMinutesBefore, lang)} before',
+                        )
+                      : AppStrings.tr(lang, 'التذكيرات المحلية معطّلة', 'Local reminders disabled'),
+                ),
+                trailing: trailingArrow,
+                onTap: () async {
+                  final res = await showReminderPickerSheet(
+                    context: context,
+                    lang: lang,
+                    initialEnabled: appState.defaultReminderEnabled,
+                    initialMinutes: appState.defaultReminderMinutesBefore,
+                  );
+                  if (res == null) return;
+                  await appState.updateDefaultReminderSettings(
+                    enabled: res.enabled,
+                    minutesBefore: res.enabled ? res.minutesBefore : appState.defaultReminderMinutesBefore,
+                  );
+                },
+              ),
+              const Divider(height: 1),
+              ListTile(
                 leading: const Icon(Icons.language_rounded, color: MwdColors.primary),
                 title: Text(AppStrings.tr(lang, 'لغة التطبيق', 'Language'), style: const TextStyle(fontWeight: FontWeight.w700)),
                 subtitle: Text(lang == 'ar' ? 'العربية (RTL)' : 'English (LTR)'),
@@ -822,6 +856,8 @@ class ProfileScreen extends StatelessWidget {
           const SizedBox(height: 24),
         ],
       ),
+    );
+      },
     );
   }
 }

@@ -980,6 +980,7 @@ class MwdAppointmentCard extends StatelessWidget {
   final AppointmentItem appointment;
   final String lang;
   final VoidCallback onTap;
+  final Widget? reminderBadge;
   final Widget? footer;
 
   const MwdAppointmentCard({
@@ -987,6 +988,7 @@ class MwdAppointmentCard extends StatelessWidget {
     required this.appointment,
     required this.lang,
     required this.onTap,
+    this.reminderBadge,
     this.footer,
   });
 
@@ -1093,6 +1095,10 @@ class MwdAppointmentCard extends StatelessWidget {
                   ],
                 ),
               ),
+              if (reminderBadge != null) ...[
+                const SizedBox(height: 10),
+                reminderBadge!,
+              ],
               if (footer != null) ...[
                 const SizedBox(height: 10),
                 footer!,

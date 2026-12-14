@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/input_validators.dart';
+import '../../core/utils/reminder_utils.dart';
 import '../../core/widgets/mwd_widgets.dart';
+import '../../core/widgets/reminder_picker_sheet.dart';
 import '../../data/models/patient_models.dart';
 import '../../data/services/api_client.dart';
 import '../../state/app_state.dart';
@@ -44,6 +46,9 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
   String? _slotsError;
   String? _idempotencyKey;
   String? _idempotencyScope;
+  bool _hasCustomReminder = false;
+  late bool _reminderEnabled;
+  late int _reminderMinutes;
 
   final _nameCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
@@ -52,6 +57,8 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
   @override
   void initState() {
     super.initState();
+    _reminderEnabled = widget.appState.defaultReminderEnabled;
+    _reminderMinutes = widget.appState.defaultReminderMinutesBefore;
     if (widget.appState.savedName.isNotEmpty) _nameCtrl.text = widget.appState.savedName;
     if (widget.appState.savedPhone.isNotEmpty) _phoneCtrl.text = widget.appState.savedPhone;
     if (widget.preselectedDate != null) {
@@ -170,8 +177,17 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
       _idempotencyKey = null;
       _idempotencyScope = null;
       await widget.appState.saveGuestContact(name: name, phone: phone);
+      if (_hasCustomReminder) {
+        await widget.appState.setAppointmentReminderOverride(
+          appt,
+          _reminderEnabled ? _reminderMinutes : 0,
+        );
+      } else {
+        await widget.appState.syncAppointmentReminder(appt);
+      }
       await widget.appState.refreshNotifications();
       if (!mounted) return;
+      setState(() => _submitting = false);
       await showDialog(
         context: context,
         barrierDismissible: false,
@@ -503,7 +519,70 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
           textCapitalization: TextCapitalization.sentences,
           decoration: InputDecoration(labelText: AppStrings.tr(lang, 'ملاحظات إضافية (اختياري)', 'Notes (optional)')),
         ),
-        const SizedBox(height: 22),
+        const SizedBox(height: 14),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: MwdColors.surface,
+            borderRadius: BorderRadius.circular(MwdRadius.md),
+            border: Border.all(color: MwdColors.border),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                _reminderEnabled ? Icons.notifications_active_outlined : Icons.notifications_off_outlined,
+                color: _reminderEnabled ? MwdColors.primary : MwdColors.textMuted,
+                size: 20,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      AppStrings.tr(lang, 'تنبيه الموعد', 'Appointment Reminder'),
+                      style: const TextStyle(fontSize: 12, color: MwdColors.textMuted),
+                    ),
+                    Text(
+                      _reminderEnabled
+                          ? AppStrings.tr(
+                              lang,
+                              'التذكير قبل الموعد بـ ${ReminderUtils.formatDurationLabel(_reminderMinutes, lang)}',
+                              'Remind ${ReminderUtils.formatDurationLabel(_reminderMinutes, lang)} before',
+                            )
+                          : AppStrings.tr(lang, 'التذكير معطّل لهذا الموعد', 'Reminder disabled for this booking'),
+                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                    ),
+                  ],
+                ),
+              ),
+              TextButton(
+                key: const ValueKey('booking_change_reminder_btn'),
+                onPressed: _submitting
+                    ? null
+                    : () async {
+                        final res = await showReminderPickerSheet(
+                          context: context,
+                          lang: lang,
+                          initialEnabled: _reminderEnabled,
+                          initialMinutes: _reminderMinutes,
+                          titleOverride: AppStrings.tr(lang, 'تذكير هذا الموعد', 'Booking Reminder'),
+                        );
+                        if (res == null || !mounted) return;
+                        setState(() {
+                          _hasCustomReminder = true;
+                          _reminderEnabled = res.enabled;
+                          if (res.enabled) {
+                            _reminderMinutes = res.minutesBefore;
+                          }
+                        });
+                      },
+                child: Text(AppStrings.tr(lang, 'تغيير', 'Change')),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 20),
         Row(
           children: [
             Expanded(
