@@ -121,7 +121,35 @@
       display: flex;
       flex-direction: column;
       justify-content: space-between;
+      z-index: 45;
+      overflow-y: auto;
+      transition: transform 0.25s ease;
     }
+    .sidebar-header-row {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .sidebar-close-btn {
+      display: none;
+      width: 34px;
+      height: 34px;
+      padding: 0;
+      align-items: center;
+      justify-content: center;
+      font-size: 20px;
+      line-height: 1;
+      flex-shrink: 0;
+    }
+    .sidebar-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 41, 66, 0.45);
+      z-index: 40;
+    }
+    .sidebar-backdrop.open { display: block; }
 
     .nav-list { margin-top: 22px; display: flex; flex-direction: column; gap: 6px; }
     .nav-btn {
@@ -142,17 +170,38 @@
       color: var(--primary-dark);
     }
 
-    .main-content { margin-right: 250px; padding: 24px; }
+    .main-content { margin-right: 250px; padding: 24px; min-width: 0; }
 
     .topbar {
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
       margin-bottom: 22px;
       background: var(--bg-card);
       border: 1px solid var(--border);
       padding: 14px 20px;
       border-radius: 14px;
+    }
+    .topbar-start {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .mobile-menu-btn {
+      display: none;
+      width: 40px;
+      height: 40px;
+      padding: 0;
+      align-items: center;
+      justify-content: center;
+      font-size: 22px;
+      font-weight: 700;
+      line-height: 1;
+      border-radius: 10px;
+      flex-shrink: 0;
     }
 
     .stats-grid {
@@ -210,9 +259,16 @@
     .toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
     .toolbar input, .toolbar select { width: auto; min-width: 190px; }
 
+    .table-wrap {
+      width: 100%;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+    }
     table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
     th, td { padding: 11px 10px; border-bottom: 1px solid var(--border); text-align: right; }
-    th { color: var(--text-muted); font-weight: 700; background: #fafcff; }
+    th { color: var(--text-muted); font-weight: 700; background: #fafcff; white-space: nowrap; }
+    .actions-cell { white-space: nowrap; }
+    .actions-cell .btn { margin-left: 4px; }
     tr.high-risk { background: #fff9f9; }
 
     .pill {
@@ -257,6 +313,58 @@
     }
     .section { display: none; }
     .section.active { display: block; }
+
+    @media (max-width: 992px) {
+      .sidebar {
+        transform: translateX(100%);
+        width: 270px;
+        max-width: 85vw;
+        box-shadow: -8px 0 28px rgba(15, 41, 66, 0.18);
+      }
+      .sidebar.open {
+        transform: translateX(0);
+      }
+      .sidebar-close-btn {
+        display: inline-flex;
+      }
+      .mobile-menu-btn {
+        display: inline-flex;
+      }
+      .main-content {
+        margin-right: 0;
+        padding: 14px;
+      }
+      .topbar {
+        padding: 12px 14px;
+        margin-bottom: 16px;
+      }
+      .card {
+        padding: 14px;
+      }
+      .table-wrap table {
+        min-width: 640px;
+      }
+    }
+
+    @media (max-width: 640px) {
+      .grid-2 {
+        grid-template-columns: 1fr;
+      }
+      .toolbar {
+        width: 100%;
+      }
+      .toolbar input, .toolbar select {
+        min-width: 0;
+        flex: 1 1 160px;
+      }
+      .stats-grid {
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+      }
+      .stat-val {
+        font-size: 22px;
+      }
+    }
   </style>
 </head>
 <body>
@@ -282,33 +390,42 @@
   </div>
 
   <div class="app-shell" id="appShell">
-    <aside class="sidebar">
+    <div class="sidebar-backdrop" id="sidebarBackdrop" aria-hidden="true"></div>
+    <aside class="sidebar" id="adminSidebar" aria-label="القائمة الرئيسية">
       <div>
-        <div class="brand-badge">مواعيدي الأردن</div>
-        <h3>لوحة المدير العام</h3>
+        <div class="sidebar-header-row">
+          <div>
+            <div class="brand-badge">مواعيدي الأردن</div>
+            <h3>لوحة المدير العام</h3>
+          </div>
+          <button type="button" class="btn btn-soft sidebar-close-btn" id="closeMobileSidebarBtn" aria-label="إغلاق القائمة">&times;</button>
+        </div>
         <div class="nav-list">
-          <button class="nav-btn active" data-sec="overview">نظرة عامة</button>
-          <button class="nav-btn" data-sec="clinics">إدارة العيادات والمنشآت</button>
-          <button class="nav-btn" data-sec="doctors">إدارة الأطباء وجداول الدوام</button>
-          <button class="nav-btn" data-sec="patients">إدارة المرضى</button>
-          <button class="nav-btn" data-sec="appointments">جميع المواعيد</button>
-          <button class="nav-btn" data-sec="webhooks">سجل الـ Webhooks</button>
-          <button class="nav-btn" data-sec="outbox">Outbox والإشعارات</button>
-          <button class="nav-btn" data-sec="security">الأمان وحسابات الإدارة</button>
+          <button type="button" class="nav-btn active" data-sec="overview">نظرة عامة</button>
+          <button type="button" class="nav-btn" data-sec="clinics">إدارة العيادات والمنشآت</button>
+          <button type="button" class="nav-btn" data-sec="doctors">إدارة الأطباء وجداول الدوام</button>
+          <button type="button" class="nav-btn" data-sec="patients">إدارة المرضى</button>
+          <button type="button" class="nav-btn" data-sec="appointments">جميع المواعيد</button>
+          <button type="button" class="nav-btn" data-sec="webhooks">سجل الـ Webhooks</button>
+          <button type="button" class="nav-btn" data-sec="outbox">Outbox والإشعارات</button>
+          <button type="button" class="nav-btn" data-sec="security">الأمان وحسابات الإدارة</button>
         </div>
       </div>
-      <button class="btn btn-danger" id="logoutBtn">تسجيل الخروج</button>
+      <button type="button" class="btn btn-danger" id="logoutBtn" style="margin-top:16px;">تسجيل الخروج</button>
     </aside>
 
     <main class="main-content">
       <div class="topbar">
-        <div>
-          <h3 id="pageTitle">نظرة عامة</h3>
-          <small id="activeEnvLabel" style="color:var(--text-muted)"></small>
+        <div class="topbar-start">
+          <button type="button" class="btn btn-soft mobile-menu-btn" id="mobileMenuBtn" aria-label="فتح القائمة" aria-controls="adminSidebar" aria-expanded="false">⋮</button>
+          <div>
+            <h3 id="pageTitle">نظرة عامة</h3>
+            <small id="activeEnvLabel" style="color:var(--text-muted)"></small>
+          </div>
         </div>
         <div class="toolbar">
-          <button class="btn btn-soft btn-sm" id="openMyPwdBtn">تغيير كلمة المرور</button>
-          <button class="btn btn-soft btn-sm" id="refreshAllBtn">تحديث البيانات</button>
+          <button type="button" class="btn btn-soft btn-sm" id="openMyPwdBtn">تغيير كلمة المرور</button>
+          <button type="button" class="btn btn-soft btn-sm" id="refreshAllBtn">تحديث البيانات</button>
         </div>
       </div>
       <div id="adminBanner" class="error-msg" style="margin-bottom:14px;"></div>
@@ -321,19 +438,21 @@
         </div>
         <div class="card">
           <div class="card-header"><h3>آخر الحجوزات الفورية</h3></div>
-          <table>
-            <thead>
-              <tr>
-                <th>المرجع</th>
-                <th>المريض</th>
-                <th>الهاتف</th>
-                <th>العيادة</th>
-                <th>التاريخ والوقت</th>
-                <th>الحالة</th>
-              </tr>
-            </thead>
-            <tbody id="recentApptsBody"></tbody>
-          </table>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>المرجع</th>
+                  <th>المريض</th>
+                  <th>الهاتف</th>
+                  <th>العيادة</th>
+                  <th>التاريخ والوقت</th>
+                  <th>الحالة</th>
+                </tr>
+              </thead>
+              <tbody id="recentApptsBody"></tbody>
+            </table>
+          </div>
         </div>
       </section>
 
@@ -341,22 +460,24 @@
         <div class="card">
           <div class="card-header">
             <h3>العيادات والمنشآت الطبية</h3>
-            <button class="btn btn-primary btn-sm" style="width:auto" id="openCreateClinicBtn">+ إضافة عيادة جديدة</button>
+            <button type="button" class="btn btn-primary btn-sm" style="width:auto" id="openCreateClinicBtn">+ إضافة عيادة جديدة</button>
           </div>
-          <table>
-            <thead>
-              <tr>
-                <th>الرمز</th>
-                <th>اسم العيادة</th>
-                <th>المنطقة</th>
-                <th>السعة/ساعة</th>
-                <th>القبول</th>
-                <th>الحالة</th>
-                <th>إجراءات</th>
-              </tr>
-            </thead>
-            <tbody id="clinicsBody"></tbody>
-          </table>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>الرمز</th>
+                  <th>اسم العيادة</th>
+                  <th>المنطقة</th>
+                  <th>السعة/ساعة</th>
+                  <th>القبول</th>
+                  <th>الحالة</th>
+                  <th>إجراءات</th>
+                </tr>
+              </thead>
+              <tbody id="clinicsBody"></tbody>
+            </table>
+          </div>
         </div>
       </section>
       <section class="section" id="sec-doctors">
@@ -411,7 +532,7 @@
           </div>
         </div>
 
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px;">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr));gap:14px;">
           <div class="card" id="scheduleCard">
             <div class="card-header" style="margin-bottom:10px;">
               <h3>ضبط جدول دوام الطبيب</h3>
@@ -478,20 +599,22 @@
               <button class="btn btn-soft btn-sm" id="searchPatientsBtn">بحث</button>
             </div>
           </div>
-          <table>
-            <thead>
-              <tr>
-                <th>رقم الهاتف</th>
-                <th>الاسم</th>
-                <th>الحجوزات</th>
-                <th>مكتملة</th>
-                <th>No-Show</th>
-                <th>الحالة</th>
-                <th>إجراء</th>
-              </tr>
-            </thead>
-            <tbody id="patientsBody"></tbody>
-          </table>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>رقم الهاتف</th>
+                  <th>الاسم</th>
+                  <th>الحجوزات</th>
+                  <th>مكتملة</th>
+                  <th>No-Show</th>
+                  <th>الحالة</th>
+                  <th>إجراء</th>
+                </tr>
+              </thead>
+              <tbody id="patientsBody"></tbody>
+            </table>
+          </div>
         </div>
       </section>
 
@@ -513,19 +636,21 @@
               <button class="btn btn-soft btn-sm" id="filterApptsBtn">تصفية</button>
             </div>
           </div>
-          <table>
-            <thead>
-              <tr>
-                <th>المرجع</th>
-                <th>العيادة / الطبيب</th>
-                <th>المريض</th>
-                <th>الموعد</th>
-                <th>الحالة</th>
-                <th>تدخل إداري</th>
-              </tr>
-            </thead>
-            <tbody id="appointmentsBody"></tbody>
-          </table>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>المرجع</th>
+                  <th>العيادة / الطبيب</th>
+                  <th>المريض</th>
+                  <th>الموعد</th>
+                  <th>الحالة</th>
+                  <th>تدخل إداري</th>
+                </tr>
+              </thead>
+              <tbody id="appointmentsBody"></tbody>
+            </table>
+          </div>
         </div>
       </section>
 
@@ -540,20 +665,22 @@
               <button class="btn btn-soft btn-sm" id="reloadWebhooksBtn">تحديث</button>
             </div>
           </div>
-          <table>
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>العيادة</th>
-                <th>المرجع</th>
-                <th>الحدث</th>
-                <th>HTTP</th>
-                <th>النتيجة</th>
-                <th>إجراء</th>
-              </tr>
-            </thead>
-            <tbody id="webhooksBody"></tbody>
-          </table>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>العيادة</th>
+                  <th>المرجع</th>
+                  <th>الحدث</th>
+                  <th>HTTP</th>
+                  <th>النتيجة</th>
+                  <th>إجراء</th>
+                </tr>
+              </thead>
+              <tbody id="webhooksBody"></tbody>
+            </table>
+          </div>
         </div>
       </section>
 
@@ -568,18 +695,20 @@
           <div class="card-header">
             <h3>حالة مزودي الإشعارات الخارجيين (بدون أسرار)</h3>
           </div>
-          <table>
-            <thead>
-              <tr>
-                <th>القناة</th>
-                <th>المزود</th>
-                <th>مفعل</th>
-                <th>بيانات الاعتماد</th>
-                <th>المتغيرات المطلوبة</th>
-              </tr>
-            </thead>
-            <tbody id="providersStatusBody"></tbody>
-          </table>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>القناة</th>
+                  <th>المزود</th>
+                  <th>مفعل</th>
+                  <th>بيانات الاعتماد</th>
+                  <th>المتغيرات المطلوبة</th>
+                </tr>
+              </thead>
+              <tbody id="providersStatusBody"></tbody>
+            </table>
+          </div>
         </div>
         <div class="card">
           <div class="card-header">
@@ -595,20 +724,22 @@
               <button class="btn btn-soft btn-sm" id="reloadOutboxBtn">تحديث</button>
             </div>
           </div>
-          <table>
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>الحدث</th>
-                <th>الحالة</th>
-                <th>المحاولات</th>
-                <th>CorrelationId</th>
-                <th>آخر خطأ</th>
-                <th>إجراء</th>
-              </tr>
-            </thead>
-            <tbody id="outboxBody"></tbody>
-          </table>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>الحدث</th>
+                  <th>الحالة</th>
+                  <th>المحاولات</th>
+                  <th>CorrelationId</th>
+                  <th>آخر خطأ</th>
+                  <th>إجراء</th>
+                </tr>
+              </thead>
+              <tbody id="outboxBody"></tbody>
+            </table>
+          </div>
         </div>
       </section>
 
@@ -642,20 +773,22 @@
               <button type="submit" class="btn btn-primary">إنشاء حساب إداري</button>
             </div>
           </form>
-          <table>
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>اسم المستخدم</th>
-                <th>الاسم الكامل</th>
-                <th>الحالة</th>
-                <th>تغيير كلمة المرور إجباري</th>
-                <th>آخر دخول</th>
-                <th>إجراء</th>
-              </tr>
-            </thead>
-            <tbody id="adminsBody"></tbody>
-          </table>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>اسم المستخدم</th>
+                  <th>الاسم الكامل</th>
+                  <th>الحالة</th>
+                  <th>تغيير كلمة المرور إجباري</th>
+                  <th>آخر دخول</th>
+                  <th>إجراء</th>
+                </tr>
+              </thead>
+              <tbody id="adminsBody"></tbody>
+            </table>
+          </div>
         </div>
 
         <div class="card">
@@ -683,20 +816,22 @@
               <button type="button" class="btn btn-soft btn-sm" id="reloadAuditBtn">تحديث</button>
             </div>
           </div>
-          <table>
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>التوقيت (UTC)</th>
-                <th>الفاعل</th>
-                <th>الإجراء</th>
-                <th>الكيان</th>
-                <th>النتيجة</th>
-                <th>CorrelationId</th>
-              </tr>
-            </thead>
-            <tbody id="auditLogsBody"></tbody>
-          </table>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>التوقيت (UTC)</th>
+                  <th>الفاعل</th>
+                  <th>الإجراء</th>
+                  <th>الكيان</th>
+                  <th>النتيجة</th>
+                  <th>CorrelationId</th>
+                </tr>
+              </thead>
+              <tbody id="auditLogsBody"></tbody>
+            </table>
+          </div>
         </div>
       </section>
     </main>
@@ -1056,6 +1191,7 @@ async function logout(sessionExpired = false) {
           body: JSON.stringify({ refreshToken: activeRef || null })
         }).catch(() => {});
       }
+      closeAdminDrawer();
       closeClinicModal();
       document.getElementById("adminPwdModal").style.display = "none";
       document.getElementById("appShell").style.display = "none";
@@ -1117,7 +1253,47 @@ async function logout(sessionExpired = false) {
       }
     });
 
-    document.getElementById("logoutBtn").addEventListener("click", () => logout(false));
+    function openAdminDrawer() {
+      const sb = document.getElementById("adminSidebar");
+      const bd = document.getElementById("sidebarBackdrop");
+      const btn = document.getElementById("mobileMenuBtn");
+      if (sb) sb.classList.add("open");
+      if (bd) bd.classList.add("open");
+      if (btn) btn.setAttribute("aria-expanded", "true");
+    }
+
+    function closeAdminDrawer() {
+      const sb = document.getElementById("adminSidebar");
+      const bd = document.getElementById("sidebarBackdrop");
+      const btn = document.getElementById("mobileMenuBtn");
+      if (sb) sb.classList.remove("open");
+      if (bd) bd.classList.remove("open");
+      if (btn) btn.setAttribute("aria-expanded", "false");
+    }
+
+    function toggleAdminDrawer() {
+      const sb = document.getElementById("adminSidebar");
+      if (sb && sb.classList.contains("open")) {
+        closeAdminDrawer();
+      } else {
+        openAdminDrawer();
+      }
+    }
+
+    document.getElementById("mobileMenuBtn")?.addEventListener("click", toggleAdminDrawer);
+    document.getElementById("closeMobileSidebarBtn")?.addEventListener("click", closeAdminDrawer);
+    document.getElementById("sidebarBackdrop")?.addEventListener("click", closeAdminDrawer);
+    window.addEventListener("resize", () => {
+      if (window.innerWidth > 992) closeAdminDrawer();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeAdminDrawer();
+    });
+
+    document.getElementById("logoutBtn").addEventListener("click", () => {
+      closeAdminDrawer();
+      logout(false);
+    });
 
     document.querySelectorAll(".nav-btn").forEach(btn => {
       btn.addEventListener("click", () => {
@@ -1127,6 +1303,7 @@ async function logout(sessionExpired = false) {
         document.querySelectorAll(".section").forEach(s => s.classList.remove("active"));
         document.getElementById(`sec-${sec}`).classList.add("active");
         document.getElementById("pageTitle").textContent = btn.textContent.trim();
+        closeAdminDrawer();
         loadSection(sec);
       });
     });
@@ -1263,7 +1440,7 @@ async function logout(sessionExpired = false) {
           <td>${Number(c.maxPatientsPerHour) || 0}</td>
           <td>${c.autoApproveBookings ? "تلقائي" : "يدوي"}</td>
           <td><span class="pill ${c.isActive ? "pill-ok" : "pill-bad"}">${c.isActive ? "نشط" : "متوقف"}</span></td>
-          <td>
+          <td class="actions-cell">
             <button type="button" class="btn btn-soft btn-sm js-edit-clinic" data-clinic-id="${cid}">تعديل</button>
             <button type="button" class="btn btn-sm js-toggle-clinic" data-clinic-id="${cid}" style="background:var(--warn-bg);color:var(--warn-fg)">${c.isActive ? "إيقاف" : "تفعيل"}</button>
             <button type="button" class="btn btn-soft btn-sm js-reset-creds" data-clinic-id="${cid}">إعادة كلمة المرور</button>
@@ -1452,12 +1629,14 @@ async function logout(sessionExpired = false) {
       try {
         if (!id) {
           const created = await apiFetch("/admin/clinics", { method: "POST", body: JSON.stringify(payload) });
-          closeClinicModal();
+          closeAdminDrawer();
+      closeClinicModal();
           showCreatedClinicBanner(created.clinicCode, created.initialPassword);
           await loadClinics();
         } else {
           await apiFetch(`/admin/clinics/${id}`, { method: "PUT", body: JSON.stringify(payload) });
-          closeClinicModal();
+          closeAdminDrawer();
+      closeClinicModal();
           showAdminMsg("تم تحديث بيانات العيادة بنجاح");
           await loadClinics();
         }
